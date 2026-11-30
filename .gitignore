@@ -69,3 +69,8 @@ __pycache__/
 
 # Local Netlify folder
 .netlify
+
+# Release snapshot folders are local version backups that contain REAL user
+# data (SQLite DB, LLM API keys, sessions, .xlsx rosters, .env). Never publish.
+release 1.0.4/
+release 1.0.5/

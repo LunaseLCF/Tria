@@ -5021,8 +5021,11 @@ api['GET /api/auth/me'] = (req, res) => {
   sendJSON(res, 200, { user: profile, entitlements: auth.entitlementsFor(profile), remember: auth.sessionRemember(req) });
 };
 
-// Ad Video feature: analyze the app and auto-generate a product explainer video.
-require('./ad-video').register(api, { ROOT, PORT, auth, sendJSON, sendFile, ownerId });
+// Ad Video feature: temporarily disabled. To re-enable, start the server with AD_VIDEO=1.
+// (The frontend nav item is also hidden; see public/index.html + public/js/app.js.)
+if (process.env.AD_VIDEO === '1') {
+  require('./ad-video').register(api, { ROOT, PORT, auth, sendJSON, sendFile, ownerId });
+}
 
 http.ServerResponse.prototype.writeHead = function(statusCode, ...args) {
   this.setHeader('X-Content-Type-Options', 'nosniff');

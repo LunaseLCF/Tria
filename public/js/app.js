@@ -193,7 +193,9 @@ function renderPage() {
     case 'queries': renderQueries(); break;
     case 'repo': renderRepo(); break;
     case 'report': renderReport(); break;
-    case 'ad-video': renderAdVideo(); break;
+    // Ad Video temporarily disabled (matches the hidden nav item in index.html and the
+    // backend guard in server/index.js). Fall back to the dashboard until re-enabled.
+    case 'ad-video': currentPage = 'dashboard'; renderDashboard(); break;
     case 'llm-config': renderLLMConfig(); break;
     case 'admin': renderAdminPanel(); break;
   }
@@ -3719,6 +3721,13 @@ async function renderAdVideo() {
               <option value="en">English</option>
             </select>
           </div>
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label>${escapeHtml(tr('Aspect ratio'))}</label>
+            <select id="ad-video-orientation" class="form-select">
+              <option value="portrait">竖屏 9:16（抖音/Reels）</option>
+              <option value="landscape">横屏 16:9（官网/演示）</option>
+            </select>
+          </div>
           <button class="btn btn-primary" id="ad-video-gen-btn" onclick="startAdVideo()">${escapeHtml(tr('Generate Ad Video'))}</button>
           <button class="btn btn-secondary" onclick="previewAdVideoScript()">${escapeHtml(tr('Preview Script'))}</button>
         </div>
@@ -3764,6 +3773,7 @@ async function previewAdVideoScript() {
 async function startAdVideo() {
   const btn = document.getElementById('ad-video-gen-btn');
   const lang = (document.getElementById('ad-video-lang') || {}).value || 'cn';
+  const orientation = (document.getElementById('ad-video-orientation') || {}).value || 'landscape';
   const progressBox = document.getElementById('ad-video-progress');
   const resultBox = document.getElementById('ad-video-result');
   if (!btn || !progressBox || !resultBox) return;
@@ -3778,7 +3788,7 @@ async function startAdVideo() {
   document.getElementById('ad-video-detail').textContent = '';
 
   try {
-    const started = await API.post('ad-video/generate', { language: lang });
+    const started = await API.post('ad-video/generate', { language: lang, orientation });
     if (!started.jobId) throw new Error(started.error || tr('Failed to start'));
     const jobId = started.jobId;
     adVideoPollTimer = setInterval(async () => {

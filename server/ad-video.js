@@ -100,16 +100,19 @@ function register(api, ctx) {
   api['POST /api/ad-video/generate'] = (req, res, body) => {
     try {
       const language = ['cn', 'en'].includes(body?.language) ? body.language : 'cn';
+      const orientation = ['portrait', 'landscape'].includes(body?.orientation) ? body.orientation : 'landscape';
       const plan = analyzeAndPlan();
       const id = crypto.randomBytes(6).toString('hex');
       const workDir = path.join(VIDEO_DIR, `_work_${id}`);
       if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
 
-      const output = path.join(VIDEO_DIR, `ai-job-search-ad-${language}-${id}.mp4`);
+      const tag = orientation === 'portrait' ? '9x16' : '16x9';
+      const output = path.join(VIDEO_DIR, `ai-job-search-ad-${language}-${tag}-${id}.mp4`);
       const config = {
         baseUrl: `http://127.0.0.1:${PORT}`,
         sid: createShotSession(req),
         language,
+        orientation,
         voice: body?.voice || undefined,
         scenes: plan.scenes,
         workDir,

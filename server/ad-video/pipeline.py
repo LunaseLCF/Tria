@@ -123,7 +123,7 @@ def write_text(path, text):
 # --------------------------------------------------------------------------
 # Stage 1: screenshots of the real app
 # --------------------------------------------------------------------------
-def capture_screens(config, workdir, scenes):
+def capture_screens(config, workdir, scenes, orientation="landscape"):
     pages = sorted({s["page"] for s in scenes if s.get("type") == "shot" and s.get("page")})
     if not pages:
         return {}
@@ -135,9 +135,17 @@ def capture_screens(config, workdir, scenes):
 
     shots = {}
     base = config["baseUrl"].rstrip("/")
+    # Portrait (9:16) uses a phone-width viewport so the capture is already
+    # vertical and crop-to-fill keeps the relevant UI. Landscape keeps desktop.
+    if "viewport" in config:
+        viewport = config["viewport"]
+    elif orientation == "portrait":
+        viewport = {"width": 430, "height": 932}
+    else:
+        viewport = {"width": 1280, "height": 720}
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chrome, headless=True, args=["--no-sandbox", "--disable-gpu"])
-        ctx = browser.new_context(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
+        ctx = browser.new_context(viewport=viewport, device_scale_factor=1)
         if config.get("sid"):
             ctx.add_cookies([{"name": "sid", "value": config["sid"], "url": base}])
         page = ctx.new_page()
@@ -184,56 +192,81 @@ async def synthesize_all(scenes, workdir, voice):
 # --------------------------------------------------------------------------
 # Stage 3: background card + composed scene
 # --------------------------------------------------------------------------
-def make_card(workdir, name, title, caption, kind="title", stat=""):
+def _card_dims(orientation):
+    return (720, 1280) if orientation == "portrait" else (1280, 720)
+
+
+def make_card(workdir, name, title, caption, kind="title", stat="", orientation="landscape"):
     """Generate a branded still (title / pain / hook / CTA card) as PNG."""
     out = os.path.join(workdir, f"card_{name}.png")
+    W, H = _card_dims(orientation)
+    portrait = orientation == "portrait"
+    size = f"{W}x{H}"
 
     if kind == "hook":
         # Attention-grabbing opener: a huge stat number for the first 3 seconds.
         write_text(os.path.join(workdir, f"card_{name}_stat.txt"), stat or "100 → 4")
-        write_text(os.path.join(workdir, f"card_{name}_sub.txt"), wrap_cn(caption, 30))
+        write_text(os.path.join(workdir, f"card_{name}_sub.txt"), wrap_cn(caption, 14 if portrait else 30))
+        stat_size = 150 if portrait else 168
+        sub_size = 34 if portrait else 40
+        stat_dy = "-60" if portrait else "-80"
+        sub_dy = "+70" if portrait else "+90"
         vf = (
             f"drawtext=fontfile='{FONT}':textfile=card_{name}_stat.txt:fontcolor=0xff5470:"
-            f"fontsize=168:x=(w-text_w)/2:y=(h-text_h)/2-80,"
+            f"fontsize={stat_size}:x=(w-text_w)/2:y=(h-text_h)/2{stat_dy},"
             f"drawtext=fontfile='{FONT}':textfile=card_{name}_sub.txt:fontcolor=white:"
-            f"fontsize=40:x=(w-text_w)/2:y=(h-text_h)/2+90:box=1:boxcolor=black@0.3:boxborderw=18"
+            f"fontsize={sub_size}:x=(w-text_w)/2:y=(h-text_h)/2{sub_dy}:box=1:boxcolor=black@0.3:boxborderw=18"
         )
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x140409:s=1280x720:d=1",
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x140409:s={size}:d=1",
              "-vf", vf, "-frames:v", "1", "-update", "1", os.path.basename(out)], cwd=workdir)
         return out
 
-    write_text(os.path.join(workdir, f"card_{name}_title.txt"), wrap_cn(title, 22))
-    write_text(os.path.join(workdir, f"card_{name}_sub.txt"), wrap_cn(caption, 28))
+    write_text(os.path.join(workdir, f"card_{name}_title.txt"), wrap_cn(title, 12 if portrait else 22))
+    write_text(os.path.join(workdir, f"card_{name}_sub.txt"), wrap_cn(caption, 16 if portrait else 28))
     color = "0x0b1029" if kind != "cta" else "0x071a2e"
+    tsize = 58 if portrait else 76
+    ssize = 32 if portrait else 36
+    ty = "-50" if portrait else "-70"
+    sy = "+60" if portrait else "+70"
     vf = (
         f"drawtext=fontfile='{FONT}':textfile=card_{name}_title.txt:fontcolor=0x5eead4:"
-        f"fontsize=76:x=(w-text_w)/2:y=(h-text_h)/2-70:box=1:boxcolor=black@0.25:boxborderw=24,"
+        f"fontsize={tsize}:x=(w-text_w)/2:y=(h-text_h)/2{ty}:box=1:boxcolor=black@0.25:boxborderw=24,"
         f"drawtext=fontfile='{FONT}':textfile=card_{name}_sub.txt:fontcolor=0xcbd5e1:"
-        f"fontsize=36:x=(w-text_w)/2:y=(h-text_h)/2+70"
+        f"fontsize={ssize}:x=(w-text_w)/2:y=(h-text_h)/2{sy}"
     )
-    run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s=1280x720:d=1",
+    run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={size}:d=1",
          "-vf", vf, "-frames:v", "1", "-update", "1", os.path.basename(out)], cwd=workdir)
     return out
 
 
-def compose_scene(workdir, idx, image, title, caption, voice_path, shots, total, is_shot=False):
+def compose_scene(workdir, idx, image, title, caption, voice_path, shots, total, is_shot=False, orientation="landscape"):
     seg = os.path.join(workdir, f"seg_{idx:02d}.mp4")
-    write_text(os.path.join(workdir, f"cap_{idx:02d}.txt"), wrap_cn(caption, 24))
-    write_text(os.path.join(workdir, f"ttl_{idx:02d}.txt"), wrap_cn(title, 26))
+    portrait = orientation == "portrait"
+    W, H = _card_dims(orientation)
+    cap_wrap = 14 if portrait else 24
+    ttl_wrap = 12 if portrait else 26
+    write_text(os.path.join(workdir, f"cap_{idx:02d}.txt"), wrap_cn(caption, cap_wrap))
+    write_text(os.path.join(workdir, f"ttl_{idx:02d}.txt"), wrap_cn(title, ttl_wrap))
 
-    filters = [f"scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x050718"]
+    if is_shot and portrait:
+        # Portrait: crop-to-fill the capture so it fills the 9:16 frame.
+        filters = [f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"]
+    else:
+        filters = [f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x050718"]
     if is_shot:
-        # For real UI captures, put the scene title in a dark top banner so it
-        # never collides with the app's own heading, and add a dim footer for
-        # the subtitle. Title cards already carry their own text -> skip here.
+        # Real UI capture: put the scene title in a top banner and the subtitle
+        # in a bottom footer so they never collide with the app's own heading.
+        ttl_size = 40 if portrait else 38
+        cap_size = 30 if portrait else 32
         filters.append(
-            f"drawtext=fontfile='{FONT}':textfile=ttl_{idx:02d}.txt:fontcolor=0x5eead4:fontsize=38:"
+            f"drawtext=fontfile='{FONT}':textfile=ttl_{idx:02d}.txt:fontcolor=0x5eead4:fontsize={ttl_size}:"
             "x=(w-text_w)/2:y=22:box=1:boxcolor=black@0.85:boxborderw=14"
         )
-        filters.append("drawbox=x=0:y=h-92:w=iw:h=92:color=black@0.42:t=fill")
+        foot_h = 110 if portrait else 92
+        filters.append(f"drawbox=x=0:y=h-{foot_h}:w=iw:h={foot_h}:color=black@0.42:t=fill")
         filters.append(
-            f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize=32:"
-            "x=(w-text_w)/2:y=h-text_h-26"
+            f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize={cap_size}:"
+            f"x=(w-text_w)/2:y=h-{foot_h//2}"
         )
     vf = ",".join(filters)
 
@@ -281,13 +314,14 @@ def main():
     scenes = config.get("scenes") or DEFAULT_SCENES
     language = config.get("language", "cn")
     voice = config.get("voice") or ("zh-CN-XiaoxiaoNeural" if language == "cn" else "en-US-JennyNeural")
+    orientation = config.get("orientation", "landscape")
     output = config["output"]
 
     try:
         progress(5, "Analyzing app", "Reading features and profile data")
         progress(14, "Analyzing app", f"Planned {len(scenes)} scenes")
 
-        shots = capture_screens(config, workdir, scenes)
+        shots = capture_screens(config, workdir, scenes, orientation=orientation)
         progress(43, "Narration", "Generating voiceover")
 
         try:
@@ -303,15 +337,16 @@ def main():
                 image = shots.get(s.get("page"))
                 if not image:
                     image = make_card(workdir, f"missing_{i}", s.get("title", "AI Job Search"),
-                                      s.get("caption", ""), kind="title")
+                                      s.get("caption", ""), kind="title", orientation=orientation)
             else:
                 image = make_card(workdir, f"{stype}_{i}", s.get("title", ""), s.get("caption", ""),
-                                  kind=stype, stat=s.get("stat", ""))
+                                  kind=stype, stat=s.get("stat", ""), orientation=orientation)
             voice_path = os.path.join(workdir, f"voice_{i:02d}.mp3")
             if not os.path.exists(voice_path):
                 voice_path = None
             seg, _ = compose_scene(workdir, i, image, s.get("title", ""), s.get("caption", ""),
-                                   voice_path, shots, len(scenes), is_shot=(stype == "shot"))
+                                   voice_path, shots, len(scenes), is_shot=(stype == "shot"),
+                                   orientation=orientation)
             segments.append(seg)
 
         progress(93, "Finalizing", "Joining scenes")
