@@ -3,13 +3,21 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const os = require('os');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 // Restore the SQLite file before auth/storage modules open it.
 require('./blob-sync').restoreSync();
 const auth = require('./auth');
 const store = require('./store');
+const neon = require('./neon');
 const { sendResetEmail, mailConfig } = require('./mailer');
 const { ownerId } = auth.initAuth();
+
+neon.initNeon()
+  .then(result => {
+    if (!result.skipped) console.log('[neon] connected and initial sync completed:', JSON.stringify(result.counts));
+  })
+  .catch(err => console.error('[neon] initial sync failed:', err && err.message ? err.message : err));
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -120,6 +128,10 @@ function normalizeLLMConfig(raw) {
     model: String(m.model),
     baseUrl: String(m.baseUrl || ''),
     enabled: m.enabled !== false,
+    // Model ownership: only the creator may edit/test/remove it. Legacy
+    // models (no owner) are attributed to the primary owner account.
+    ownerId: String(m.ownerId || 'owner'),
+    ownerName: String(m.ownerName || 'Owner'),
     lastTested: m.lastTested || null,
     lastError: String(m.lastError || ''),
     lastSuccess: m.lastSuccess || null,
@@ -150,19 +162,30 @@ function writeLLMConfig(config) {
   writeJSON(DATA_FILES.llmConfig, normalizeLLMConfig(config));
 }
 
+// The deployment has one shared LLM configuration, always stored under the
+// primary owner account. Every user's AI calls and every owner's edits resolve
+// to this same record so a single provider/key serves the whole workspace.
+function readSharedLLMConfig() {
+  return auth.runWithUser(ownerId, () => readLLMConfig());
+}
+
+function writeSharedLLMConfig(config) {
+  return auth.runWithUser(ownerId, () => writeLLMConfig(config));
+}
+
 function getLLMConfig() {
-  const config = readLLMConfig();
+  const config = readSharedLLMConfig();
   return config.models.length ? config : null;
 }
 
 function llmConfigured() {
-  const config = readLLMConfig();
+  const config = readSharedLLMConfig();
   return config.models.some(m => m.enabled !== false);
 }
 
 function updateModelStatus(id, ok, error) {
-  if (!id || id === 'default' && !readLLMConfig().models.some(m => m.id === id)) return;
-  const config = readLLMConfig();
+  if (!id || id === 'default' && !readSharedLLMConfig().models.some(m => m.id === id)) return;
+  const config = readSharedLLMConfig();
   const model = config.models.find(m => m.id === id);
   if (!model) return;
   const now = new Date().toISOString();
@@ -170,7 +193,7 @@ function updateModelStatus(id, ok, error) {
   model.lastError = ok ? '' : String(error || '').slice(0, 300);
   if (ok) model.lastSuccess = now;
   config.lastTested = now;
-  writeLLMConfig(config);
+  writeSharedLLMConfig(config);
 }
 
 async function callSingleLLM(config, userPrompt, systemPrompt, options = {}) {
@@ -250,7 +273,7 @@ async function callSingleLLM(config, userPrompt, systemPrompt, options = {}) {
 }
 
 async function callLLM(userPrompt, systemPrompt, options = {}) {
-  const configFile = readLLMConfig();
+  const configFile = readSharedLLMConfig();
   let candidates;
 
   if (options.config) {
@@ -288,6 +311,20 @@ async function callLLM(userPrompt, systemPrompt, options = {}) {
   throw lastError || new Error('All configured LLM models failed');
 }
 
+function repairLLMJson(source) {
+  let s = source;
+  // Single-quoted keys: 'key':  ->  "key":
+  s = s.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'(\s*:)/g, '"$1"$2');
+  // Single-quoted values: : 'text'  ->  : "text" (no embedded double quotes)
+  s = s.replace(/:\s*'([^'\\]*(?:\\.[^'\\]*)*)'/g, ': "$1"');
+  // Trailing commas before a closing brace/bracket.
+  s = s.replace(/,\s*([}\]])/g, '$1');
+  // Bare newlines/tabs inside double-quoted strings.
+  s = s.replace(/"((?:[^"\\\n]|\\.)*)"/g, (whole, inner) =>
+    '"' + inner.replace(/\n/g, '\\n').replace(/\r/g, '').replace(/\t/g, '\\t') + '"');
+  return s;
+}
+
 function parseLLMJson(text) {
   let source = String(text || '').trim();
   const fenced = source.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -298,9 +335,168 @@ function parseLLMJson(text) {
   try {
     return JSON.parse(source);
   } catch (e) {
-    if (process.env.DEBUG_LLM_JSON) console.error('LLM JSON parse failed. Raw source:\n' + source.slice(0, 4000));
-    throw e;
+    try {
+      const repaired = repairLLMJson(source);
+      const result = JSON.parse(repaired);
+      if (process.env.DEBUG_LLM_JSON) console.error('LLM JSON parsed after repair.');
+      return result;
+    } catch (e2) {
+      if (process.env.DEBUG_LLM_JSON) console.error('LLM JSON parse failed. Raw source:\n' + source.slice(0, 4000));
+      throw e;
+    }
   }
+}
+
+/** Fallback parser for models that answer in prose instead of the requested JSON. */
+function insightFromProse(raw) {
+  const text = String(raw || '').trim();
+  const out = { headline: '', details: [], suggestions: [], caveat: '' };
+  const headlineMatch = text.match(/(?:^|\n)\s*(?:headline|summary|assessment|overview)\s*:\s*(.+)/i);
+  out.headline = String(headlineMatch ? headlineMatch[1] : text.split('\n')[0] || '').trim().slice(0, 400);
+  let mode = 'details';
+  text.split(/\n+/).map(line => line.trim()).filter(Boolean).forEach(line => {
+    if (/^(details|findings|key points|analysis)\s*:/i.test(line)) { mode = 'details'; return; }
+    if (/^(suggestions|recommendations|actions|next steps)\s*:/i.test(line)) { mode = 'suggestions'; return; }
+    if (/^(caveat|note|limitations)\s*:/i.test(line)) { mode = 'caveat'; return; }
+    if (/^(headline|summary|assessment|overview)\s*:/i.test(line)) return;
+    const cleaned = line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim();
+    if (!cleaned || cleaned.length < 4 || cleaned === out.headline) return;
+    if (mode === 'caveat') out.caveat = (out.caveat + ' ' + cleaned).trim().slice(0, 300);
+    else if (out[mode].length < 4) out[mode].push(cleaned.slice(0, 240));
+  });
+  return out;
+}
+
+/**
+ * Opt-in gate for Dashboard / Job Search / Tracker AI insights.
+ * These pages must NOT spend AI tokens or block page load automatically; the
+ * user explicitly asks for an analysis by clicking "Analyze with AI", which
+ * sends `?ai=1`. Without that flag we return the deterministic data only and
+ * mark ai.enabled = false with reason 'opt-in' so the UI can show the button.
+ */
+function aiInsightRequested(query) {
+  return !!(query && (query.ai === '1' || query.ai === 'true'));
+}
+
+function aiOptOut(payload) {
+  return { ...payload, ai: { enabled: false, reason: 'opt-in' } };
+}
+
+/**
+ * Ask the shared LLM for a short JSON insight and attach it to a response.
+ * AI is strictly additive: any failure (no model, timeout, bad JSON) leaves
+ * the deterministic result untouched and reports ai.enabled = false.
+ */
+async function attachAIInsight(payload, { prompt, system, language = 'en', maxTokens = 900, timeout = 15000, field = 'aiInsight', allowGeneralKnowledge = false }) {
+  const withStatus = (extra) => ({ ...payload, ai: { ...(payload.ai || {}), ...extra } });
+  if (!llmConfigured()) return withStatus({ enabled: false, reason: 'No LLM model configured' });
+  try {
+    const knowledgeRule = allowGeneralKnowledge
+      ? 'If the supplied data does not cover the role or country, you MAY use general market knowledge to give an indicative answer, but clearly state it is NOT from the local benchmark dataset and avoid presenting precise invented figures.'
+      : 'Do not invent facts or numbers not present in the supplied data.';
+    const instruction = `${prompt}\n\n${languageDirective(language)}\n${knowledgeRule}\nReturn JSON only with these keys: "headline" (one sentence), "details" (array of up to 4 short bullet strings), "suggestions" (array of up to 4 short action strings), "caveat" (short string or empty). Under 150 words total.`;
+    const raw = await callLLM(instruction, system || 'You are a concise career assistant. Return valid JSON only.', { maxTokens, timeout });
+    let parsed;
+    try {
+      parsed = parseLLMJson(raw);
+    } catch (jsonError) {
+      // Small local models sometimes ignore the JSON-only instruction.
+      // Keep their prose answer instead of throwing the whole insight away.
+      parsed = insightFromProse(String(raw || '').replace(/^```(?:json)?/i, '').replace(/```$/i, ''));
+    }
+    if (typeof parsed === 'string') parsed = { headline: parsed };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = { headline: String(parsed || '').slice(0, 500) };
+    // Some small models wrap the whole JSON object inside `headline` as a
+    // string. Unwrap it once so the prose fields render instead of raw JSON.
+    if (typeof parsed.headline === 'string' && /^\s*\{/.test(parsed.headline)) {
+      try {
+        const nested = parseLLMJson(parsed.headline);
+        if (nested && typeof nested === 'object' && !Array.isArray(nested)) parsed = { ...nested, ...parsed, headline: nested.headline || parsed.headline };
+      } catch (e) { /* keep as-is */ }
+      if (typeof parsed.headline === 'string' && /^\s*\{/.test(parsed.headline)) {
+        try { parsed.headline = JSON.parse(parsed.headline).headline || parsed.headline; } catch (e) { /* keep as-is */ }
+      }
+    }
+    const clean = items => (Array.isArray(items) ? items : []).map(x => String(x || '').trim()).filter(Boolean).slice(0, 4);
+    const insight = {
+      headline: String(parsed.headline || '').trim(),
+      details: clean(parsed.details),
+      suggestions: clean(parsed.suggestions),
+      caveat: String(parsed.caveat || '').trim(),
+    };
+    // A truncated JSON fragment (e.g. '{"') is not a usable insight — some
+    // small models emit a partial object that the prose fallback captures.
+    if (/^[\{\[]/.test(insight.headline) || insight.headline.length < 2) {
+      throw new Error('LLM returned a truncated or malformed insight');
+    }
+    if (!insight.headline && !insight.details.length && !insight.suggestions.length) {
+      throw new Error('LLM returned no usable insight');
+    }
+    // Some models put several paragraphs into headline; split them for display.
+    if (!insight.details.length && insight.headline.includes('\n')) {
+      const parts = insight.headline.split(/\n+/).map(s => s.trim()).filter(Boolean);
+      insight.headline = (parts.shift() || '').slice(0, 300);
+      insight.details = parts.slice(0, 4).map(s => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').slice(0, 240));
+    }
+    return { ...payload, [field]: insight, ai: { ...(payload.ai || {}), enabled: true, source: 'ai' } };
+  } catch (e) {
+    console.error('AI insight unavailable:', e.message);
+    return withStatus({ enabled: false, reason: e.message });
+  }
+}
+
+// ============ AI gap-fill cache ============
+// Rule: when a feature has no local data and the shared LLM fills the gap, that
+// answer is persisted to the user's local ai_cache so the same request (and even
+// an LLM outage) is served locally next time instead of re-calling the model.
+// Job Search (live external web) is intentionally NOT cached — its results are
+// ephemeral and not local data.
+const AI_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const AI_CACHE_MAX_KEYS = 500;
+
+function cacheFingerprint(input) {
+  const hash = crypto.createHash('sha1').update(JSON.stringify(input)).digest('hex');
+  return hash.slice(0, 16);
+}
+
+/** Short fingerprint of the candidate profile, so profile-dependent AI answers
+ *  (interview prep, fit evaluation) are re-derived when the profile changes. */
+function profileFingerprint(profile) {
+  return cacheFingerprint(compactProfileFacts(profile));
+}
+
+function readAICache() {
+  return readJSON(DATA_FILES.aiCache) || {};
+}
+
+function writeAICache(cache) {
+  try { writeJSON(DATA_FILES.aiCache, cache); } catch (e) { console.error('ai_cache write failed:', e.message); }
+}
+
+function readCacheEntry(kind, input) {
+  const cache = readAICache();
+  const key = cacheFingerprint({ kind, ...input });
+  const entry = cache[key];
+  if (!entry || entry.kind !== kind) return null;
+  if (entry.at && Date.now() - Date.parse(entry.at) > AI_CACHE_TTL_MS) return null;
+  return entry.value;
+}
+
+function storeCacheEntry(kind, input, value) {
+  if (!value || (typeof value === 'object' && Object.keys(value).length === 0)) return;
+  const cache = readAICache();
+  const key = cacheFingerprint({ kind, ...input });
+  cache[key] = { kind, input, value, at: new Date().toISOString() };
+  // Bounded: evict oldest entries beyond the cap so the per-user doc stays small.
+  const keys = Object.keys(cache);
+  if (keys.length > AI_CACHE_MAX_KEYS) {
+    keys
+      .map(k => [k, cache[k].at || ''])
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .slice(0, keys.length - AI_CACHE_MAX_KEYS)
+      .forEach(([k]) => delete cache[k]);
+  }
+  writeAICache(cache);
 }
 
 function compactProfileFacts(profile) {
@@ -957,6 +1153,238 @@ function normalizeParsedProfile(raw, languageInfo = null) {
   };
 }
 
+function uniqueStrings(values, limit = 20) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(values) ? values : []) {
+    const value = String(raw || '').trim();
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function salaryZoneFromText(text) {
+  const source = String(text || '').toLowerCase();
+  const zones = {
+    THB: ['thai', 'thailand', 'bangkok', 'chiang mai', 'thb', 'baht', '฿'],
+    MYR: ['malaysia', 'kuala lumpur', 'penang', 'myr', 'ringgit', 'rm'],
+    VND: ['vietnam', 'ho chi minh', 'hanoi', 'vnd', 'dong'],
+    CNY: ['china', 'beijing', 'shanghai', 'shenzhen', 'cny', 'rmb', 'yuan', '¥', '元'],
+    SGD: ['singapore', 'sgd'],
+  };
+  for (const [currency, tokens] of Object.entries(zones)) {
+    if (tokens.some(token => source.includes(token))) return currency;
+  }
+  return '';
+}
+
+function extractSalaryMentions(text) {
+  const source = String(text || '');
+  const pattern = /(expected|desired|target|current|salary|compensation|base pay|monthly pay|月薪|薪资|工资|期望薪资|待遇)[^\n\d]{0,40}(\d[\d,]*(?:\.\d+)?)\s*(THB|MYR|VND|CNY|SGD|USD|RM|฿|¥|元|baht|ringgit)?/gi;
+  const out = [];
+  let match;
+  while ((match = pattern.exec(source)) && out.length < 6) {
+    out.push({
+      label: match[1],
+      amount: match[2],
+      currency: match[3] || salaryZoneFromText(source),
+    });
+  }
+  return out;
+}
+
+/** Build search/salary filters strictly from facts already present in the CV. */
+function deriveCareerFilters(profile, resumeText = '') {
+  const p = profile || {};
+  const identity = p.identity || {};
+  const skills = p.skills || {};
+  const goals = p.careerGoals || {};
+  const experience = Array.isArray(p.experience) ? p.experience : [];
+
+  const roleTitles = uniqueStrings([
+    ...(Array.isArray(goals.targetRoles) ? goals.targetRoles : []),
+    ...experience.map(exp => exp && exp.title),
+  ], 10);
+  const keySkills = uniqueStrings([
+    ...(Array.isArray(skills.primary) ? skills.primary : []),
+    ...(Array.isArray(skills.secondary) ? skills.secondary : []),
+    ...(Array.isArray(skills.domain) ? skills.domain : []),
+    ...(Array.isArray(skills.software) ? skills.software : []),
+  ], 16);
+  const locations = uniqueStrings([
+    identity.location,
+    ...experience.map(exp => exp && exp.location),
+  ], 8);
+  const targetCompanies = uniqueStrings(goals.targetCompanies || [], 8);
+  const portals = Array.isArray(p.searchConfig?.portals) ? p.searchConfig.portals : [];
+  const searchConfig = { roleTitles, keySkills, targetCompanies, locations, portals };
+
+  const primaryRole = roleTitles[0] || keySkills[0] || '';
+  const websearch = uniqueStrings(roleTitles.slice(0, 3).map(role =>
+    [role, keySkills.slice(0, 3).join(' '), locations[0]].filter(Boolean).join(' ')
+  ), 6);
+  const priorities = primaryRole ? [normalizePriority({
+    id: 'cv_' + Date.now().toString(36),
+    name: primaryRole,
+    terms: uniqueStrings([...roleTitles.slice(0, 4), ...keySkills.slice(0, 10)], 14),
+    websearch,
+  })] : [];
+
+  const salaryLookup = {
+    company: primaryRole,
+    city: locations[0] || '',
+    currency: salaryZoneFromText([resumeText, locations[0]].join(' ')),
+    mentions: extractSalaryMentions(resumeText),
+  };
+
+  return {
+    searchConfig,
+    salaryLookup,
+    searchQueries: {
+      priorities,
+      locationFilter: { areas: locations.slice(0, 5), borderline: [], tooFar: [] },
+      languageFilter: {},
+    },
+  };
+}
+
+function withCareerFilters(profile, resumeText = '') {
+  const derived = deriveCareerFilters(profile, resumeText);
+  return {
+    ...(profile || {}),
+    searchConfig: derived.searchConfig,
+    salaryLookup: derived.salaryLookup,
+    suggestedSearchQueries: derived.searchQueries,
+  };
+}
+
+function localEnhanceProfile(profile) {
+  const out = JSON.parse(JSON.stringify(profile || {}));
+  out.identity = out.identity || {};
+  out.skills = out.skills || {};
+  out.careerGoals = out.careerGoals || {};
+  out.experience = (Array.isArray(out.experience) ? out.experience : []).map(exp => ({
+    ...exp,
+    bullets: uniqueStrings((Array.isArray(exp.bullets) ? exp.bullets : [])
+      .map(bullet => String(bullet || '').trim().replace(/\s+/g, ' ')
+        .replace(/^responsible for\s+/i, 'Owned and delivered ')
+        .replace(/^worked on\s+/i, 'Contributed to ')), 20),
+  }));
+  ['primary', 'secondary', 'domain', 'software'].forEach(key => {
+    out.skills[key] = uniqueStrings(out.skills[key] || [], 24);
+  });
+  out.careerGoals.targetRoles = uniqueStrings([
+    ...(out.careerGoals.targetRoles || []),
+    ...out.experience.map(exp => exp.title),
+  ], 12);
+  return out;
+}
+
+function normalizeEnhanceChanges(changes) {
+  const placeholders = /^(original wording|improved wording|short reason|complete improved sentence|example|n\/?a|-)$/i;
+  return (Array.isArray(changes) ? changes : [])
+    .filter(change => change && typeof change === 'object')
+    .map(change => {
+      const before = String(change.before || '').trim();
+      const after = String(change.after || '').trim();
+      let example = String(change.example || '').trim();
+      if (!example || placeholders.test(example)) example = after;
+      return {
+        field: String(change.field || '').trim(),
+        before,
+        after,
+        why: String(change.why || '').trim(),
+        example,
+      };
+    })
+    .filter(change => change.before && change.after && change.before !== change.after
+      && !placeholders.test(change.before) && !placeholders.test(change.after));
+}
+
+function buildEnhanceChanges(original, enhanced, language) {
+  const why = {
+    en: 'Clearer, action-led wording',
+    th: 'ปรับให้ชัดเจนและเน้นการกระทำ',
+    cn: '表达更清晰，突出行动与成果',
+  }[String(language || '').toLowerCase()] || 'Clearer, action-led wording';
+  const changes = [];
+  const push = (field, before, after) => {
+    const b = String(before ?? '').trim();
+    const a = String(after ?? '').trim();
+    if (b && a && b !== a) changes.push({ field, before: b, after: a, why, example: a });
+  };
+
+  push('Summary', original?.identity?.summary, enhanced?.identity?.summary);
+  push('Headline', original?.identity?.headline, enhanced?.identity?.headline);
+
+  const skillLabels = { primary: 'Primary skills', secondary: 'Secondary skills', domain: 'Domain skills', software: 'Software skills' };
+  Object.entries(skillLabels).forEach(([key, label]) => {
+    const before = (Array.isArray(original?.skills?.[key]) ? original.skills[key] : []).join(', ');
+    const after = (Array.isArray(enhanced?.skills?.[key]) ? enhanced.skills[key] : []).join(', ');
+    push(label, before, after);
+  });
+
+  push('Target roles', (Array.isArray(original?.careerGoals?.targetRoles) ? original.careerGoals.targetRoles : []).join(', '),
+    (Array.isArray(enhanced?.careerGoals?.targetRoles) ? enhanced.careerGoals.targetRoles : []).join(', '));
+  push('Target sectors', (Array.isArray(original?.careerGoals?.targetSectors) ? original.careerGoals.targetSectors : []).join(', '),
+    (Array.isArray(enhanced?.careerGoals?.targetSectors) ? enhanced.careerGoals.targetSectors : []).join(', '));
+
+  (Array.isArray(original?.experience) ? original.experience : []).forEach((exp, index) => {
+    const before = (Array.isArray(exp?.bullets) ? exp.bullets : []).join('\n');
+    const after = (Array.isArray(enhanced?.experience?.[index]?.bullets) ? enhanced.experience[index].bullets : []).join('\n');
+    push(`Experience ${index + 1} — bullets`, before, after);
+  });
+
+  return changes.slice(0, 12);
+}
+
+function mergeEnhancedProfile(original, improved) {
+  const out = JSON.parse(JSON.stringify(original || {}));
+  const ai = improved && typeof improved === 'object' ? improved : {};
+  out.identity = out.identity || {};
+  out.skills = out.skills || {};
+  out.careerGoals = out.careerGoals || {};
+
+  ['summary', 'headline'].forEach(key => {
+    const value = ai.identity?.[key];
+    if (typeof value === 'string' && value.trim()) out.identity[key] = value.trim();
+  });
+
+  const aiExperience = Array.isArray(ai.experience) ? ai.experience : [];
+  out.experience = (Array.isArray(out.experience) ? out.experience : []).map((exp, index) => {
+    const bullets = aiExperience[index]?.bullets;
+    return {
+      ...exp,
+      bullets: Array.isArray(bullets) && bullets.length
+        ? uniqueStrings(bullets.map(b => String(b || '').trim()).filter(Boolean), 20)
+        : exp.bullets,
+    };
+  });
+
+  ['primary', 'secondary', 'domain', 'software'].forEach(key => {
+    if (Array.isArray(ai.skills?.[key])) {
+      out.skills[key] = uniqueStrings([...(out.skills[key] || []), ...ai.skills[key]], 24);
+    }
+  });
+  ['targetRoles', 'targetSectors'].forEach(key => {
+    if (Array.isArray(ai.careerGoals?.[key])) {
+      out.careerGoals[key] = uniqueStrings([...(out.careerGoals[key] || []), ...ai.careerGoals[key]], 20);
+    }
+  });
+  out.careerGoals.targetRoles = uniqueStrings([
+    ...(out.careerGoals.targetRoles || []),
+    ...out.experience.map(exp => exp.title),
+  ], 12);
+
+  const derived = deriveCareerFilters(out, '');
+  out.searchConfig = derived.searchConfig;
+  return out;
+}
+
 async function aiParseResumeText(text, languageInfo = null) {
   const lang = languageInfo || detectResumeLanguage(text);
   const languageRule = `- The resume is written in ${lang.instruction}. Keep ALL extracted names, employers, job titles, locations and bullet points in their original ${lang.instruction} text. Do NOT translate them into English. JSON keys stay in English.`;
@@ -1035,6 +1463,41 @@ api['PUT /api/profile'] = (req, res, body) => {
   sendJSON(res, 200, { ok: true });
 };
 
+api['POST /api/profile/enhance'] = async (req, res, body) => {
+  try {
+    const source = body?.profile && typeof body.profile === 'object'
+      ? body.profile
+      : (readJSON(DATA_FILES.profile) || {});
+    const language = body?.language || 'en';
+    let enhanced = null;
+    let sourceLabel = 'local';
+    let warning = '';
+    let changes = [];
+
+    if (llmConfigured()) {
+      try {
+        const system = `You are an expert CV editor. Improve clarity and impact without inventing facts. Never add employers, dates, tools, metrics, degrees or achievements that are not in the supplied profile. Return JSON only. ${languageDirective(language)}`;
+        const prompt = `Candidate profile facts:\n${compactProfileFacts(source)}\n\nReturn a JSON object with exactly these keys:\n{\n  "identity": {"summary":"","headline":""},\n  "experience": [{"bullets":["rewritten bullet","rewritten bullet"]}],\n  "skills": {"primary":[],"secondary":[],"domain":[],"software":[]},\n  "careerGoals": {"targetRoles":[],"targetSectors":[]},\n  "changes": [{"before":"original wording","after":"improved wording","why":"short reason","example":"complete improved sentence"}]\n}\nRules:\n- Keep one entry per existing experience, in the same order; rewrite only its bullets.\n- Preserve every fact, number, company name, job title and date exactly as supplied.\n- Prefer strong action verbs and concrete scope; if no metric exists, do not add one.\n- The "changes" array must contain concrete before/after examples copied from the supplied profile and your rewritten bullets, never the instruction placeholder words. Return [] when you have no concrete example.\n- Use empty strings/arrays for anything you cannot improve.\nReturn only JSON.`;
+        const parsed = parseLLMJson(await callLLM(prompt, system, { maxTokens: 5000 }));
+        enhanced = mergeEnhancedProfile(source, parsed);
+        changes = normalizeEnhanceChanges(parsed.changes);
+        sourceLabel = 'ai';
+      } catch (e) {
+        warning = `AI enhancer unavailable (${e.message}); used local improvement.`;
+        console.error('AI profile enhancement failed:', e.message);
+      }
+    } else {
+      warning = 'No LLM model configured. Used local improvement; configure AI for full rewriting and translation.';
+    }
+
+    if (!enhanced) enhanced = localEnhanceProfile(source);
+    if (!changes.length) changes = buildEnhanceChanges(source, enhanced, language);
+    sendJSON(res, 200, { ok: true, profile: enhanced, source: sourceLabel, warning, changes });
+  } catch (e) {
+    sendJSON(res, 500, { error: 'CV enhancement failed: ' + e.message });
+  }
+};
+
 // --- Profile photo (per user) ---
 const PROFILE_PHOTO_EXTS = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -1099,6 +1562,8 @@ api['DELETE /api/profile-photo'] = (req, res) => {
 // --- Formatted Document Previews ---
 const docPreview = require('./doc-preview');
 const cvTailoring = require('./cv-tailoring');
+const cvScoring = require('./cv-scoring');
+const jobFit = require('./job-fit');
 
 // Tailor the stored profile to a posting once and reuse it for all four document
 // outputs so the LaTeX, HTML preview, and HR report always agree.
@@ -1119,6 +1584,118 @@ function tailoredFor(body) {
   }
   return result;
 }
+
+// ============ CV Doctor: dual scorecard + parse-first diagnosis ============
+// Deterministic, no LLM. Two independent scores (JD-match + evidence-quality)
+// and a parseability gate so users fix format before wording. The optional
+// AI second opinion is attached separately on explicit opt-in only.
+api['POST /api/cv-doctor'] = async (req, res, body, params, query) => {
+  try {
+    const profile = readJSON(DATA_FILES.profile) || {};
+    body = body || {};
+    let posting = String(body.posting || '').trim();
+    let postingLabel = '';
+
+    // Allow scoring against a saved tracker entry's job posting.
+    if (body.trackerIndex !== undefined && body.trackerIndex !== null && body.trackerIndex !== '') {
+      const tracker = readJSON(DATA_FILES.tracker) || [];
+      const idx = parseInt(body.trackerIndex, 10);
+      const entry = tracker[idx];
+      if (entry) {
+        const raw = entry.job_posting || entry.posting || '';
+        const pText = typeof raw === 'string' ? raw : [raw.title, raw.company, raw.description].filter(Boolean).join(' ');
+        if (pText.trim()) { posting = pText.trim(); postingLabel = `${entry.company || ''} — ${entry.role || entry.title || ''}`.trim(); }
+      }
+    }
+
+    // Reuse the tailoring keyword analyzer when a posting is supplied.
+    let analysis = null;
+    if (posting) {
+      try { analysis = cvTailoring.analyzePosting(posting, body.role || '', body.company || ''); } catch (e) { /* non-fatal */ }
+    }
+
+    // Optional LaTeX source for a full layout scan; otherwise generate one
+    // from the current profile so the parse check reflects the real output.
+    let latex = typeof body.latex === 'string' && body.latex.length > 20 ? body.latex : null;
+    if (!latex && typeof generateCVTex === 'function') {
+      try { latex = generateCVTex(profile, body.company || '', body.role || '', posting); } catch (e) { latex = null; }
+    }
+
+    const result = cvScoring.diagnose({ profile, posting, postingAnalysis: analysis, latex });
+    const payload = { ok: true, ...result, postingLabel, hasPosting: !!posting };
+
+    // AI review is part of a diagnosis run: the UI always requests ?ai=1, so
+    // each click actually consults the LLM instead of replaying identical local
+    // rules. Without the flag the endpoint stays fast and deterministic.
+    if (!aiInsightRequested(query)) return sendJSON(res, 200, aiOptOut(payload));
+
+    const compact = {
+      targetRole: body.role || '',
+      targetCompany: body.company || '',
+      posting: (posting || '').slice(0, 1200),
+      jobMatch: { score: result.jd.score, missingSkills: result.jd.missingSkills || [], missingKeywords: (result.jd.missingKeywords || []).slice(0, 8) },
+      evidence: { score: result.evidence.score, breakdown: result.evidence.breakdown,
+        weakBullets: result.evidence.issues.filter(i => i.type === 'weak-verb' || i.type === 'no-outcome').slice(0, 6).map(i => ({ text: i.text, verb: i.verb, language: i.language })) },
+      parse: { score: result.parse.score, issues: result.parse.issues.map(i => ({ code: i.code, severity: i.severity })) },
+      suggestedOrder: result.actions.map(a => a.code),
+    };
+    const reviewed = await attachAIInsight(payload, {
+      prompt: `You are reviewing a CV diagnosis. Local scores were computed by fixed rules: ${JSON.stringify(compact)}\nGive a candid, specific second opinion: (1) which ONE change will move the needle most for THIS candidate and target role, (2) concrete evidence of what is missing, (3) an honest caveat about what these scores cannot tell you. If a parse issue exists, say whether format or content should be fixed first. Never invent facts, employers or numbers.`,
+      system: 'You are a direct, experienced career advisor reviewing a resume diagnosis. Return JSON only.',
+      language: (query && query.lang) || body.language || 'en',
+    });
+    sendJSON(res, 200, reviewed);
+  } catch (e) {
+    sendJSON(res, 500, { error: 'CV doctor failed: ' + e.message });
+  }
+};
+
+// JOB-FIT analysis: where does this candidate fit THIS job, where not, and why.
+// Every fit cites a concrete source in the profile; gaps are split into hard
+// (stated requirement unmet) and soft (unproven claim). AI adds a direct verdict.
+api['POST /api/job-fit'] = async (req, res, body, params, query) => {
+  try {
+    const profile = readJSON(DATA_FILES.profile) || {};
+    body = body || {};
+    let posting = String(body.posting || '').trim();
+    let postingLabel = '';
+    if (body.trackerIndex !== undefined && body.trackerIndex !== null && body.trackerIndex !== '') {
+      const tracker = readJSON(DATA_FILES.tracker) || [];
+      const entry = tracker[parseInt(body.trackerIndex, 10)];
+      if (entry) {
+        const raw = entry.job_posting || entry.posting || '';
+        const pText = typeof raw === 'string' ? raw : [raw.title, raw.company, raw.description].filter(Boolean).join(' ');
+        if (pText.trim()) { posting = pText.trim(); postingLabel = `${entry.company || ''} — ${entry.role || entry.title || ''}`.trim(); }
+      }
+    }
+    if (!posting) return sendJSON(res, 200, { ok: true, needsJob: true, score: null, matches: [], gaps: [], hasPosting: false });
+
+    let analysis = null;
+    try { analysis = cvTailoring.analyzePosting(posting, body.role || '', body.company || ''); } catch (e) { /* non-fatal */ }
+    const result = jobFit.analyze({ profile, posting, postingAnalysis: analysis });
+    const payload = { ok: true, needsJob: false, ...result, postingLabel, role: body.role || '', company: body.company || '' };
+
+    if (!aiInsightRequested(query)) return sendJSON(res, 200, aiOptOut(payload));
+
+    const compact = {
+      role: body.role || '', company: body.company || '',
+      score: result.score, verdict: result.verdict,
+      matches: result.matches.map(m => ({ type: m.type, requirement: m.requirement, source: m.source, quote: m.quote.slice(0, 140) })),
+      gaps: result.gaps.map(g => ({ severity: g.severity, requirement: g.requirement })),
+      cannotJudge: result.unknowns.map(u => ({ requirement: u.requirement, reason: u.reason })),
+    };
+    const reviewed = await attachAIInsight(payload, {
+      prompt: `You are a candid career advisor. Based on THIS evidence: ${JSON.stringify(compact)}\nWrite a direct verdict: does this candidate fit this job — yes / no / with reservations — and WHY, naming the 2-3 strongest fits and the most serious gap. If a hard gap exists, say plainly whether applying is realistic. For anything listed under cannotJudge, state that it CANNOT be judged from the profile and name the missing data — never guess or treat it as a match or a gap. Never invent skills, employers or numbers not in the data. Address the candidate directly (你).`,
+      system: '你是一位直率资深的求职顾问。只根据用户档案里真实存在的证据说话，不编造。只返回 JSON。',
+      language: (query && query.lang) || body.language || 'en',
+      maxTokens: 1400,
+      timeout: 25000,
+    });
+    sendJSON(res, 200, reviewed);
+  } catch (e) {
+    sendJSON(res, 500, { error: 'Job fit analysis failed: ' + e.message });
+  }
+};
 
 // Preview the HR tailoring decisions before generating documents.
 api['POST /api/tailor-resume'] = async (req, res, body) => {
@@ -1323,7 +1900,21 @@ api['POST /api/jobs/search'] = async (req, res, body) => {
     const limit = Math.min(parseInt(body.limit) || 40, 100);
     const location = jobSearchLocation(body);
     const result = await jobSearch.searchByKeywords(keywords, limit, location);
-    sendJSON(res, 200, { ok: true, ...applyProfileMatch(result.jobs, result), ...jobLocationMeta(location) });
+    const matched = applyProfileMatch(result.jobs, result);
+    const compact = (matched.jobs || []).slice(0, 12).map(j => ({
+      title: j.title, company: j.company, location: j.location,
+      reasons: (j.profileMatch && j.profileMatch.reasons || []).slice(0, 3),
+    }));
+    const payload = await attachAIInsight({
+      ok: true,
+      ...matched,
+      ...jobLocationMeta(location),
+    }, {
+      language: String(body?.language || ''),
+      prompt: `A job seeker searched "${keywords}" in ${location || 'any location'} and found ${(matched.jobs || []).length} profile-matched jobs: ${JSON.stringify(compact)}\nRecommend which jobs are worth applying to first and suggest better search keywords or angles. Do not invent job listings.`,
+      system: 'You are a job search strategist. Be concise and practical. Return JSON only.',
+    });
+    sendJSON(res, 200, payload);
   } catch (e) {
     sendJSON(res, 500, { ok: false, error: e.message });
   }
@@ -1425,9 +2016,13 @@ api['POST /api/analyze-resume'] = async (req, res, body) => {
       }
     }
     if (!analyzed) analyzed = analyzeResumeText(cleanedText, detectedLanguage);
+    const enriched = withCareerFilters(analyzed, cleanedText);
     sendJSON(res, 200, {
       ok: true,
-      profile: analyzed,
+      profile: enriched,
+      searchConfig: enriched.searchConfig,
+      salaryLookup: enriched.salaryLookup,
+      suggestedSearchQueries: enriched.suggestedSearchQueries,
       fileName: fileName || 'resume',
       charCount: cleanedText.length,
       detectedLanguage,
@@ -1522,9 +2117,13 @@ api['POST /api/upload-resume'] = async (req, res, body, params, query, rawBody) 
       }
     }
     if (!analyzed) analyzed = analyzeResumeText(cleanedText, detectedLanguage);
+    const enriched = withCareerFilters(analyzed, cleanedText);
     sendJSON(res, 200, {
       ok: true,
-      profile: analyzed,
+      profile: enriched,
+      searchConfig: enriched.searchConfig,
+      salaryLookup: enriched.salaryLookup,
+      suggestedSearchQueries: enriched.suggestedSearchQueries,
       fileName,
       charCount: cleanedText.length,
       detectedLanguage,
@@ -1563,6 +2162,25 @@ api['GET /api/tracker'] = (req, res) => {
   });
   writeJSON(DATA_FILES.tracker, normalized);
   sendJSON(res, 200, normalized);
+};
+
+// AI-only companion to GET /api/tracker (which must stay a plain array).
+api['GET /api/tracker/insights'] = async (req, res, body, params, query) => {
+  if (!aiInsightRequested(query)) {
+    return sendJSON(res, 200, aiOptOut({}));
+  }
+  const tracker = readJSON(DATA_FILES.tracker) || [];
+  const compact = tracker.slice(0, 40).map(t => ({
+    company: t.company, role: t.role, status: t.status,
+    deadline: t.deadline, next_followup: t.next_followup,
+    rejection: t.rejection_reason,
+  }));
+  const payload = await attachAIInsight({}, {
+    prompt: `Application tracker with ${tracker.length} entries: ${JSON.stringify(compact)}\nGive a short portfolio assessment and 2-3 concrete follow-up priorities. Do not invent applications or dates.`,
+    system: 'You are a job search coach. Be concise and actionable. Return JSON only.',
+    language: (query && query.lang) || 'en',
+  });
+  sendJSON(res, 200, payload);
 };
 
 api['POST /api/tracker'] = (req, res, body) => {
@@ -1620,13 +2238,13 @@ api['GET /api/seen-jobs'] = (req, res) => {
 };
 
 // Discovered jobs filtered by profile location and profile relevance.
-api['GET /api/jobs/discovered'] = (req, res) => {
+api['GET /api/jobs/discovered'] = async (req, res, body, params, query) => {
   const data = readJSON(DATA_FILES.seenJobs) || { seen: {} };
   const all = Object.entries(data.seen || {}).map(([key, job]) => ({ key, ...job }));
   const location = jobSearchLocation({});
   const located = jobSites.filterJobsByLocation(all, location, { allowUnknown: true });
   const matched = profileMatch.filterJobsByProfile(located, readJSON(DATA_FILES.profile));
-  sendJSON(res, 200, {
+  const basePayload = {
     all: located,
     matched: matched.jobs,
     profileMatched: matched.matchedCount,
@@ -1634,7 +2252,20 @@ api['GET /api/jobs/discovered'] = (req, res) => {
     location,
     ...jobLocationMeta(location),
     criteria: matched.criteria,
+  };
+  if (!aiInsightRequested(query)) {
+    return sendJSON(res, 200, aiOptOut(basePayload));
+  }
+  const compact = (matched.jobs || []).slice(0, 12).map(j => ({
+    title: j.title, company: j.company,
+    reasons: (j.profileMatch && j.profileMatch.reasons || []).slice(0, 3),
+  }));
+  const payload = await attachAIInsight(basePayload, {
+    prompt: `Review ${matched.jobs?.length || 0} discovered jobs that match a candidate's profile in ${location || 'any location'}: ${JSON.stringify(compact)}\nWhich 2-3 should they prioritize and why? Suggest how to refine their search. Do not invent jobs.`,
+    system: 'You are a job search strategist. Be concise. Return JSON only.',
+    language: (query && query.lang) || 'en',
   });
+  sendJSON(res, 200, payload);
 };
 
 api['POST /api/seen-jobs'] = (req, res, body) => {
@@ -1731,8 +2362,14 @@ function writeQueries(data) {
   });
 }
 
-api['GET /api/search-queries'] = (req, res) => {
-  sendJSON(res, 200, readQueries());
+api['GET /api/search-queries'] = async (req, res) => {
+  const queries = readQueries();
+  const compact = (queries.priorities || []).map(p => ({ name: p.name, terms: p.terms, websearch: p.websearch }));
+  const payload = await attachAIInsight(queries, {
+    prompt: `A job seeker has these saved search queries: ${JSON.stringify(compact)}. Suggest missing keyword angles or role variants worth adding, and flag any overly narrow searches. Do not invent profile facts.`,
+    system: 'You are a job search strategist. Be concise. Return JSON only.',
+  });
+  sendJSON(res, 200, payload);
 };
 
 api['PUT /api/search-queries'] = (req, res, body) => {
@@ -1856,7 +2493,7 @@ function salaryView(entry) {
   return { ...entry, categories: salaryLookup.getCategories(entry) };
 }
 
-api['GET /api/salary'] = (req, res, body, params, query) => {
+api['GET /api/salary'] = async (req, res, body, params, query) => {
   const data = readSalaryData();
   const company = String(query.company || query.role || '').trim();
   const city = query.city ? String(query.city).trim() : null;
@@ -1866,22 +2503,63 @@ api['GET /api/salary'] = (req, res, body, params, query) => {
   }
 
   const results = salaryLookup.searchCompany(data, company, city).map(salaryView);
-  sendJSON(res, 200, {
+  const compact = results.slice(0, 5).map(r => ({
+    benchmark: r.company,
+    city: r.city,
+    matchedCategories: r.matchedCategories || [],
+    figures: Object.entries(r.categories || {}).slice(0, 8).map(([k, v]) => ({ role: k, value: v && v.index !== undefined ? v.index : v })),
+  }));
+  const language = String(query.language || '');
+  const coveredRoles = salaryLookup.availableRoles(data);
+  const coveredCountries = salaryLookup.availableCountries(data);
+  const hasLocalMatch = results.length > 0 && results.some(r => (r.matchedCategories || []).length > 0 || r.matchType);
+  const basePayload = {
     results,
     metadata: data.metadata,
-    query: { company, city },
+    query: { company, city, coveredRoles, coveredCountries, hasLocalMatch },
     warnings: data.warnings,
-  });
+  };
+  const insightOpts = {
+    language,
+    allowGeneralKnowledge: !hasLocalMatch,
+    prompt: hasLocalMatch
+      ? `A job seeker searched salary benchmarks for "${company}"${city ? ` in ${city}` : ''}. Matching benchmark entries:\n${JSON.stringify(compact)}\nExplain what these figures mean, which role/country is most relevant, and give practical negotiation advice. Treat the data as market benchmarks, not company-specific offers.`
+      : `A job seeker searched salary benchmarks for "${company}"${city ? ` in ${city}` : ''}. The LOCAL benchmark dataset has NO matching entry for this role/location. The local dataset only covers these roles: ${JSON.stringify(coveredRoles)} and these countries: ${JSON.stringify(coveredCountries)}. Give a clear, helpful indicative answer from general market knowledge (rough salary ranges / what the role typically pays), and explicitly say this is NOT from the local dataset and that the role is missing locally. Also note which roles/countries ARE available locally so the user knows what to search.`,
+    system: 'You are a compensation analyst. Be concise and factual. Return JSON only.',
+  };
+  // Gap-fill rule: when local data is missing, persist the AI answer locally so
+  // the identical query is served from cache next time (and even on LLM outage).
+  if (!hasLocalMatch) {
+    const cacheKey = { role: company, city, language, gap: true };
+    const cached = readCacheEntry('salary', cacheKey);
+    if (cached) {
+      return sendJSON(res, 200, { ...basePayload, aiInsight: cached, ai: { enabled: true, source: 'ai-cache' } });
+    }
+    const payload = await attachAIInsight(basePayload, insightOpts);
+    if (payload.ai && payload.ai.enabled) storeCacheEntry('salary', cacheKey, payload.aiInsight);
+    return sendJSON(res, 200, payload);
+  }
+  sendJSON(res, 200, await attachAIInsight(basePayload, insightOpts));
 };
 
-api['GET /api/salary/all'] = (req, res) => {
+api['GET /api/salary/all'] = async (req, res, body, params, query) => {
   const data = readSalaryData();
-  sendJSON(res, 200, {
+  const compact = data.companies.map(c => ({
+    benchmark: c.company,
+    city: c.city,
+    roles: Object.keys(salaryLookup.getCategories(c)),
+  }));
+  const payload = await attachAIInsight({
     metadata: data.metadata,
     companies: data.companies.map(salaryView),
     errors: data.errors,
     warnings: data.warnings,
+  }, {
+    language: String(query?.language || ''),
+    prompt: `Summarize this available salary benchmark dataset for a job seeker:\n${JSON.stringify(compact)}\nTell them which roles and countries are covered, how to use the figures, and what limitations to keep in mind.`,
+    system: 'You are a compensation analyst. Be concise and factual. Return JSON only.',
   });
+  sendJSON(res, 200, payload);
 };
 
 api['PUT /api/salary'] = (req, res, body) => {
@@ -1939,7 +2617,7 @@ api['DELETE /api/salary/:company'] = (req, res, body, params, query) => {
 };
 
 // --- Job Evaluation ---
-api['POST /api/evaluate'] = (req, res, body) => {
+api['POST /api/evaluate'] = async (req, res, body) => {
   const profile = readJSON(DATA_FILES.profile);
   let posting = body.posting;
   // Support both string and object posting formats
@@ -2011,19 +2689,35 @@ api['POST /api/evaluate'] = (req, res, body) => {
     (eligibilityGate.verdict === 'FLAG' ? 'IMPORTANT: Eligibility requirements need verification. ' : '') +
     (evaluation.salary?.score && evaluation.salary.score < 60 ? 'Note: Salary expectations may not align with market benchmarks for this zone. ' : '');
 
-  sendJSON(res, 200, {
+  const strengths = extractStrengths(evaluation);
+  const gaps = extractGaps(evaluation);
+  const compact = Object.fromEntries(Object.entries(evaluation).map(([k, v]) => [k, { score: v?.score, note: v?.note }]));
+  const baseEvalPayload = {
     evaluation,
     overall,
     verdict,
     languageGate,
     eligibilityGate,
-    strengths: extractStrengths(evaluation),
-    gaps: extractGaps(evaluation),
+    strengths,
+    gaps,
     allReasons,
     fitReasons,
     unfitReasons,
     summary,
-  });
+  };
+  const evalInsightOpts = {
+    language: String(body?.language || ''),
+    prompt: `Give a candid second opinion on a job-fit evaluation. Score ${overall}/100 (${verdict}). Dimensions: ${JSON.stringify(compact)}. Strengths: ${JSON.stringify(strengths)}. Gaps: ${JSON.stringify(gaps)}. Posting: ${posting.slice(0, 1200)}\nFocus on the most decisive reasons to apply or not, and 2-3 concrete actions to improve the application. Do not change the deterministic score.`,
+    system: 'You are an experienced career advisor. Be direct and concise. Return JSON only.',
+  };
+  // Gap-fill rule: a repeated evaluation of the same posting reuses the
+  // persisted AI second-opinion instead of re-calling the model.
+  const evalCacheKey = { posting: String(posting || ''), overall, language: String(body?.language || ''), profile: profileFingerprint(profile) };
+  const cachedEval = readCacheEntry('evaluate', evalCacheKey);
+  if (cachedEval) return sendJSON(res, 200, { ...baseEvalPayload, aiInsight: cachedEval, ai: { enabled: true, source: 'ai-cache' } });
+  const payload = await attachAIInsight(baseEvalPayload, evalInsightOpts);
+  if (payload.ai && payload.ai.enabled) storeCacheEntry('evaluate', evalCacheKey, payload.aiInsight);
+  sendJSON(res, 200, payload);
 };
 
 /**
@@ -2605,9 +3299,16 @@ api['POST /api/interview-prep'] = async (req, res, body) => {
     if (!questions.length) return sendJSON(res, 400, { ok: false, error: localText(language, 'enterQuestion') });
     const customCompany = String(company || '').trim();
     const customRole = String(role || '').trim();
+    // Gap-fill rule: persist the AI-coached answers locally so the same set of
+    // questions is served from cache next time (and on LLM outage).
     if (llmConfigured()) {
+      const cacheKey = { mode: 'custom', questions, company: customCompany, role: customRole, language, profile: profileFingerprint(profile) };
+      const cached = readCacheEntry('interview-prep', cacheKey);
+      if (cached) return sendJSON(res, 200, { ...cached, source: 'ai', servedFromCache: true });
       try {
-        return sendJSON(res, 200, await aiCustomInterviewPrep(profile, questions, customCompany, customRole, language));
+        const prep = await aiCustomInterviewPrep(profile, questions, customCompany, customRole, language);
+        storeCacheEntry('interview-prep', cacheKey, prep);
+        return sendJSON(res, 200, prep);
       } catch (e) {
         console.error('AI custom interview prep failed, using local logic:', e.message);
         return sendJSON(res, 200, customLocalPrep(profile, questions, customCompany, customRole, language, e.message));
@@ -2617,8 +3318,12 @@ api['POST /api/interview-prep'] = async (req, res, body) => {
   }
 
   if (llmConfigured()) {
+    const cacheKey = { mode: 'default', company: String(company || ''), role: String(role || ''), posting: String(posting || ''), language, profile: profileFingerprint(profile) };
+    const cached = readCacheEntry('interview-prep', cacheKey);
+    if (cached) return sendJSON(res, 200, { ...cached, source: 'ai', servedFromCache: true });
     try {
       const prep = await aiInterviewPrep(profile, company, role, posting, language);
+      storeCacheEntry('interview-prep', cacheKey, prep);
       return sendJSON(res, 200, prep);
     } catch (e) {
       console.error('AI interview prep failed, using local logic:', e.message);
@@ -2922,7 +3627,7 @@ api['GET /api/repo-files'] = (req, res, body, params, query) => {
 };
 
 // --- Stats ---
-api['GET /api/stats'] = (req, res) => {
+api['GET /api/stats'] = async (req, res, body, params, query) => {
   const tracker = readJSON(DATA_FILES.tracker);
   const seenJobs = readJSON(DATA_FILES.seenJobs);
   const profile = readJSON(DATA_FILES.profile);
@@ -2969,7 +3674,15 @@ api['GET /api/stats'] = (req, res) => {
   tracker.forEach(t => { if (t.channel) channels[t.channel] = (channels[t.channel] || 0) + 1; });
   stats.channels = channels;
 
-  sendJSON(res, 200, stats);
+  if (!aiInsightRequested(query)) {
+    return sendJSON(res, 200, aiOptOut(stats));
+  }
+  const payload = await attachAIInsight(stats, {
+    prompt: `Pipeline snapshot for a job seeker: ${JSON.stringify({ totalApplications: stats.totalApplications, active: stats.active, interview: stats.interview, offer: stats.offer, hired: stats.hired, rejected: stats.rejected, urgentDeadlines: stats.urgentDeadlines, funnelRate: stats.funnelRate, profileComplete: stats.profileComplete, sectors: stats.sectors, channels: stats.channels })}\nGive one short assessment and 2-3 concrete next actions to improve their search. Do not invent numbers.`,
+    system: 'You are a job search coach. Be concise and actionable. Return JSON only.',
+    language: (query && query.lang) || 'en',
+  });
+  sendJSON(res, 200, payload);
 };
 
 function calculateProfileCompletion(profile) {
@@ -3901,28 +4614,80 @@ const server = http.createServer((req, res) => {
 
 // --- LLM Configuration ---
 api['GET /api/llm-config'] = (req, res) => {
-  const config = readLLMConfig();
+  const config = readSharedLLMConfig();
+  const current = auth.getSessionUser(req) || {};
+  const me = current.id || ownerId;
+  const sharedPath = auth.runWithUser(ownerId, () => DATA_FILES.llmConfig);
+  // Everyone sees every model exists, but API keys of other users' models are
+  // never exposed — "see it exists" must not leak the credential.
+  const models = config.models.map(m => {
+    const mine = m.ownerId === me;
+    return {
+      ...m,
+      apiKey: mine ? m.apiKey : '',
+      keyMasked: !mine,
+      canManage: mine,
+      editable: mine,
+    };
+  });
   sendJSON(res, 200, {
     ...config,
+    models,
+    currentUserId: me,
     configured: llmConfigured(),
-    storagePath: path.relative(ROOT, DATA_FILES.llmConfig).replace(/\\/g, '/'),
+    shared: true,
+    storagePath: path.relative(ROOT, sharedPath).replace(/\\/g, '/'),
   });
 };
 
 api['POST /api/llm-config'] = (req, res, body) => {
-  const existing = readLLMConfig();
+  const existing = readSharedLLMConfig();
+  const current = auth.getSessionUser(req) || {};
+  const me = current.id || ownerId;
+  const myName = current.name || current.email || 'User';
+  const byId = new Map(existing.models.map(m => [m.id, m]));
   let next;
 
   if (Array.isArray(body.models)) {
+    // Permission rules:
+    //  - a model that already exists keeps its owner; only that owner may edit it
+    //  - a new model is owned by the creator
+    //  - removing someone else's model is forbidden
+    const submitted = [];
+    for (const m of body.models) {
+      if (!m || !m.id) continue;
+      const old = byId.get(String(m.id));
+      if (old) {
+        if (old.ownerId !== me) {
+          // Another user's model: ignore any attempted field changes, keep it as-is.
+          submitted.push(old);
+          continue;
+        }
+        submitted.push({ ...old, ...m, ownerId: me, ownerName: myName });
+      } else {
+        submitted.push({ ...m, ownerId: me, ownerName: myName });
+      }
+    }
+    const submittedIds = new Set(submitted.map(m => String(m.id)));
+    const removedOthers = existing.models.filter(m => !submittedIds.has(String(m.id)) && m.ownerId !== me);
+    if (removedOthers.length) {
+      sendJSON(res, 403, { error: `Cannot remove models created by other users: ${removedOthers.map(m => m.label).join(', ')}` });
+      return;
+    }
     next = normalizeLLMConfig({
       ...existing,
-      models: body.models,
+      models: submitted,
       activeModelId: body.activeModelId || existing.activeModelId,
     });
   } else if (body.provider && body.apiKey && body.model) {
-    // Backward-compatible single-model save.
+    // Backward-compatible single-model save (creator owns what they save).
     const models = existing.models.slice();
     const id = body.id || 'default';
+    const old = byId.get(String(id));
+    if (old && old.ownerId !== me) {
+      sendJSON(res, 403, { error: 'You can only edit models you created' });
+      return;
+    }
     const entry = {
       id,
       label: body.label || `${body.provider} / ${body.model}`,
@@ -3931,6 +4696,8 @@ api['POST /api/llm-config'] = (req, res, body) => {
       model: String(body.model).trim(),
       baseUrl: body.baseUrl ? String(body.baseUrl).trim() : '',
       enabled: true,
+      ownerId: me,
+      ownerName: myName,
     };
     const index = models.findIndex(m => m.id === id);
     if (index >= 0) models[index] = { ...models[index], ...entry };
@@ -3946,12 +4713,29 @@ api['POST /api/llm-config'] = (req, res, body) => {
   }
 
   next.updatedAt = new Date().toISOString();
-  writeLLMConfig(next);
-  sendJSON(res, 200, { ok: true, ...next });
+  writeSharedLLMConfig(next);
+  sendJSON(res, 200, { ok: true, ...normalizeForResponse(next, me) });
 };
 
+// Strip other users' API keys from any config payload returned to the client.
+function normalizeForResponse(config, me) {
+  return {
+    ...config,
+    models: config.models.map(m => ({
+      ...m,
+      apiKey: m.ownerId === me ? m.apiKey : '',
+      keyMasked: m.ownerId !== me,
+      canManage: m.ownerId === me,
+      editable: m.ownerId === me,
+    })),
+  };
+}
+
 api['POST /api/llm-test'] = async (req, res, body) => {
-  const config = readLLMConfig();
+  const config = readSharedLLMConfig();
+  const current = auth.getSessionUser(req) || {};
+  const me = current.id || ownerId;
+  const mine = m => m.ownerId === me;
   const override = {};
   ['provider', 'apiKey', 'model', 'baseUrl', 'label'].forEach(key => {
     if (body && body[key]) override[key] = String(body[key]).trim();
@@ -3959,13 +4743,20 @@ api['POST /api/llm-test'] = async (req, res, body) => {
 
   let targets;
   if (override.provider && override.apiKey && override.model) {
+    // Testing an unsaved draft is fine — it uses only the submitted values.
     targets = [{ id: '', label: 'Unsaved model', ...override }];
   } else if (body && body.modelId && body.modelId !== 'auto') {
-    targets = config.models.filter(m => m.id === body.modelId && m.enabled !== false);
+    const target = config.models.find(m => m.id === body.modelId);
+    if (target && !mine(target)) {
+      sendJSON(res, 403, { error: 'You can only test models you created' });
+      return;
+    }
+    targets = config.models.filter(m => m.id === body.modelId && m.enabled !== false && mine(m));
   } else if (config.activeModelId !== 'auto') {
-    targets = config.models.filter(m => m.id === config.activeModelId && m.enabled !== false);
+    targets = config.models.filter(m => m.id === config.activeModelId && m.enabled !== false && mine(m));
   } else {
-    targets = config.models.filter(m => m.enabled !== false);
+    // "Test all" only tests the caller's own models.
+    targets = config.models.filter(m => m.enabled !== false && mine(m));
   }
 
   if (!targets.length) {
@@ -4000,8 +4791,13 @@ api['POST /api/llm-test'] = async (req, res, body) => {
 };
 
 api['DELETE /api/llm-config'] = (req, res) => {
+  const current = auth.getSessionUser(req) || {};
+  if ((current.id || ownerId) !== ownerId) {
+    sendJSON(res, 403, { error: 'Only the workspace owner can clear all configurations' });
+    return;
+  }
   const empty = normalizeLLMConfig({ models: [], activeModelId: 'auto' });
-  writeLLMConfig(empty);
+  writeSharedLLMConfig(empty);
   sendJSON(res, 200, { ok: true });
 };
 
@@ -4011,16 +4807,16 @@ api['POST /api/auth/register'] = (req, res, body) => {
   const result = auth.registerUser(body);
   if (result.error) return sendJSON(res, 400, { error: result.error });
   initializeUserDataFiles(result.user.id);
-  res.setHeader('Set-Cookie', auth.sessionCookie(result.token));
-  sendJSON(res, 200, { ok: true, user: result.user, entitlements: auth.entitlementsFor(result.user) });
+  res.setHeader('Set-Cookie', auth.sessionCookie(result.token, !!body?.remember));
+  sendJSON(res, 200, { ok: true, user: result.user, entitlements: auth.entitlementsFor(result.user), remember: !!body?.remember });
 };
 
 api['POST /api/auth/login'] = (req, res, body) => {
   const result = auth.loginUser(body);
   if (result.error) return sendJSON(res, 401, { error: result.error });
   initializeUserDataFiles(result.user.id);
-  res.setHeader('Set-Cookie', auth.sessionCookie(result.token));
-  sendJSON(res, 200, { ok: true, user: result.user, entitlements: auth.entitlementsFor(result.user) });
+  res.setHeader('Set-Cookie', auth.sessionCookie(result.token, !!body?.remember));
+  sendJSON(res, 200, { ok: true, user: result.user, entitlements: auth.entitlementsFor(result.user), remember: !!body?.remember });
 };
 
 api['POST /api/auth/logout'] = (req, res) => {
@@ -4222,8 +5018,11 @@ api['GET /api/auth/me'] = (req, res) => {
   const user = auth.getSessionUser(req);
   if (!user) return sendJSON(res, 200, { user: null, entitlements: null });
   const profile = auth.publicUser(user);
-  sendJSON(res, 200, { user: profile, entitlements: auth.entitlementsFor(profile) });
+  sendJSON(res, 200, { user: profile, entitlements: auth.entitlementsFor(profile), remember: auth.sessionRemember(req) });
 };
+
+// Ad Video feature: analyze the app and auto-generate a product explainer video.
+require('./ad-video').register(api, { ROOT, PORT, auth, sendJSON, sendFile, ownerId });
 
 http.ServerResponse.prototype.writeHead = function(statusCode, ...args) {
   this.setHeader('X-Content-Type-Options', 'nosniff');

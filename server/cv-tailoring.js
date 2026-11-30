@@ -78,7 +78,9 @@ function analyzePosting(posting, role, company) {
     if (hits > 0) postingSkills.push({ name, hits });
   });
 
-  const yearsMatch = String(posting || '').match(/(\d{1,2})\s*\+?\s*(?:to|-|–)?\s*(\d{1,2})?\s*years?/i);
+  // Experience years, e.g. "5+ years", "3 to 5 years". Negative lookahead
+  // skips age phrases like "25-40 years old" / "30 years of age".
+  const yearsMatch = String(posting || '').match(/(\d{1,2})\s*\+?\s*(?:to|-|–)?\s*(\d{1,2})?\s*years?(?![a-z]*\s*(?:old|of\s*age))/i);
   const yearsRequired = yearsMatch ? parseInt(yearsMatch[1], 10) : 0;
 
   let seniority = '';

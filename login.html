@@ -13,8 +13,10 @@
 <meta property="og:description" content="Your AI-powered career assistant.">
 <link rel="icon" href="/favicon.ico">
 <script src="/js/device.js"></script>
+<script src="/js/form-validation.js"></script>
+<script src="/js/i18n.js?v=1795879718"></script>
 <link rel="stylesheet" href="/css/tokens.css">
-<link rel="stylesheet" href="/css/auth.css">
+<link rel="stylesheet" href="/css/auth.css?v=1795879718">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -35,38 +37,46 @@
     </div>
 
     <div class="hero-body">
-      <span class="pill"><span class="dot"></span> AI-POWERED CAREER ASSISTANT</span>
-      <h1>Find your next role.<br><span>Land it faster.</span></h1>
-      <p>Search live listings, match jobs to your profile, track applications, and generate tailored CVs and interview prep — all in one workspace.</p>
+      <span class="pill"><span class="dot"></span> <span data-i18n="AI-POWERED CAREER ASSISTANT">AI-POWERED CAREER ASSISTANT</span></span>
+      <h1><span data-i18n="Find your next role.">Find your next role.</span><br><span data-i18n="Land it faster.">Land it faster.</span></h1>
+      <p data-i18n="Search live listings, match jobs to your profile, track applications, and generate tailored CVs and interview prep — all in one workspace.">Search live listings, match jobs to your profile, track applications, and generate tailored CVs and interview prep — all in one workspace.</p>
     </div>
 
     <div class="features">
       <div class="feature">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><circle cx="11" cy="11" r="2.5"/><path d="m16 16 5 5"/></svg>
-        Profile matching
+        <span data-i18n="Profile matching">Profile matching</span>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
-        Application tracker
+        <span data-i18n="Application tracker">Application tracker</span>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-        Salary lookup
+        <span data-i18n="Salary lookup">Salary lookup</span>
       </div>
     </div>
   </section>
 
   <section class="form-side" aria-label="Sign in form">
     <div class="form-wrap">
+      <div class="lang-picker" aria-label="Language">
+        <select id="lang-select" onchange="if(window.setLanguage)setLanguage(this.value)">
+          <option value="en">EN</option>
+          <option value="th">TH</option>
+          <option value="cn">中文</option>
+        </select>
+      </div>
       <div class="form-head">
-        <div class="eyebrow" id="formEyebrow">SIGN IN</div>
-        <h2 id="formTitle">Welcome back</h2>
-        <p id="formSubtitle">Sign in to continue your job search.</p>
+        <div class="eyebrow" id="formEyebrow" data-i18n="SIGN IN">SIGN IN</div>
+        <h2 id="formTitle" data-i18n="Welcome back">Welcome back</h2>
+        <p id="formSubtitle" data-i18n="Sign in to continue your job search.">Sign in to continue your job search.</p>
       </div>
 
       <form id="loginForm" novalidate>
+        <div class="error-summary" id="formErrorSummary" hidden></div>
         <div class="hidden" id="nameGroup">
-          <label class="field-label" for="fullName">Name</label>
+          <label class="field-label" for="fullName" data-i18n="Name">Name</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c.7-3.5 3.5-5.5 7-5.5s6.3 2 7 5.5"/></svg>
             <input id="fullName" name="name" type="text" placeholder="Your name" autocomplete="name">
@@ -80,8 +90,8 @@
         </div>
 
         <div class="label-row" id="passwordLabelRow">
-          <label class="field-label" for="password">Password</label>
-          <a href="#" id="forgotLink">Forgot password?</a>
+          <label class="field-label" for="password" data-i18n="Password">Password</label>
+          <a href="#" id="forgotLink" data-i18n="Forgot password?">Forgot password?</a>
         </div>
         <div class="input-wrap" id="passwordGroup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10.5" rx="2.3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/></svg>
@@ -92,17 +102,22 @@
         </div>
 
         <div class="hidden" id="confirmGroup">
-          <label class="field-label" for="confirmPassword">Confirm password</label>
+          <label class="field-label" for="confirmPassword" data-i18n="Confirm password">Confirm password</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10.5" rx="2.3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/></svg>
             <input id="confirmPassword" name="confirmPassword" type="password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8">
           </div>
         </div>
 
-        <div class="lang-hint" id="langHint">Interface available in <b>English</b>, <b>ไทย</b>, <b>中文</b></div>
+        <label class="remember-row" id="rememberRow" for="rememberMe">
+          <input type="checkbox" id="rememberMe" name="remember">
+          <span data-i18n="Keep me logged in">Keep me logged in</span>
+        </label>
+
+        <div class="lang-hint" id="langHint" data-i18n="Interface available in English, ไทย, 中文">Interface available in <b>English</b>, <b>ไทย</b>, <b>中文</b></div>
 
         <button class="submit" type="submit" id="submitBtn">
-          <span id="submitText">Sign in</span>
+          <span id="submitText" data-i18n="Sign in">Sign in</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
         </button>
         <div class="status" id="status" role="status" aria-live="polite"></div>
@@ -110,14 +125,14 @@
 
       <div class="plan-note" id="planNote">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg>
-        Free to start — no credit card required.
+        <span data-i18n="Free to start — no credit card required.">Free to start — no credit card required.</span>
       </div>
 
-      <p class="signup">Need an account? <a href="register.html">Register</a></p>
-      <p class="signup" style="margin-top:10px"><a href="admin.html" style="color:#8f9dc8;font-size:11px;font-weight:500">Admin panel</a></p>
+      <p class="signup"><span data-i18n="Need an account?">Need an account?</span> <a href="register.html" data-i18n="Register">Register</a></p>
+      <p class="idle-note" data-i18n="For your security, you will be signed out after 3 minutes of inactivity.">For your security, you will be signed out after 3 minutes of inactivity.</p>
       <div class="safe-note">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.4c0 4.7 3.1 8.2 7.5 9.6 4.4-1.4 7.5-4.9 7.5-9.6V6z"/><path d="m9 12 2 2 4-4"/></svg>
-        Your job search data stays in your workspace
+        <span data-i18n="Your job search data stays in your workspace">Your job search data stays in your workspace</span>
       </div>
     </div>
   </section>
@@ -125,25 +140,30 @@
 </main>
 
 <script>
-  const API = (location.port === '3100' || location.port === '') ? '' : 'http://127.0.0.1:3100';
+  // API and pages are served from the same origin — always use relative paths.
+  const API = '';
   const form = document.getElementById('loginForm');
   const email = document.getElementById('email');
   const password = document.getElementById('password');
   const forgotLink = document.getElementById('forgotLink');
   const passwordRow = document.getElementById('passwordLabelRow');
   const passwordGroup = document.getElementById('passwordGroup');
+  const rememberRow = document.getElementById('rememberRow');
+  const rememberMe = document.getElementById('rememberMe');
   const langHint = document.getElementById('langHint');
   const planNote = document.getElementById('planNote');
   const eyebrow = document.getElementById('formEyebrow');
   const title = document.getElementById('formTitle');
   const subtitle = document.getElementById('formSubtitle');
   const status = document.getElementById('status');
+  const summary = document.getElementById('formErrorSummary');
   const submitBtn = document.getElementById('submitBtn');
   const submitText = document.getElementById('submitText');
   const togglePw = document.getElementById('togglePw');
   const eyeIcon = document.getElementById('eyeIcon');
   const openEye = '<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>';
   const closedEye = '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.2 3.9M6.2 7.8A17 17 0 0 0 2.5 12S6 18 12 18a9.6 9.6 0 0 0 3.4-.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>';
+  const T = window.tr || (x => x);
   let mode = 'login';
 
   function setStatus(msg, kind) {
@@ -153,21 +173,44 @@
   function setMode(next) {
     mode = next;
     setStatus('', '');
+    if (window.FormValidation) FormValidation.clearErrors(form, summary);
     const forgot = mode === 'forgot';
-    eyebrow.textContent = forgot ? 'ACCOUNT RECOVERY' : 'SIGN IN';
-    title.textContent = forgot ? 'Reset password' : 'Welcome back';
-    subtitle.textContent = forgot ? 'Enter your email and we will send a reset link.' : 'Sign in to continue your job search.';
+    const savedEmail = email.value;
+    const savedName = document.getElementById('fullName').value;
+    eyebrow.textContent = forgot ? T('ACCOUNT RECOVERY') : T('SIGN IN');
+    title.textContent = forgot ? T('Reset password') : T('Welcome back');
+    subtitle.textContent = forgot ? T('Enter your email and we will send a reset link.') : T('Sign in to continue your job search.');
     passwordRow.classList.toggle('hidden', forgot);
     passwordGroup.classList.toggle('hidden', forgot);
+    rememberRow.classList.toggle('hidden', forgot);
     langHint.classList.toggle('hidden', forgot);
     planNote.classList.toggle('hidden', forgot);
     forgotLink.classList.toggle('hidden', forgot);
     submitText.textContent = forgot ? 'Send reset link' : 'Sign in';
-    form.reset();
+    // Preserve what the user typed; only clear secret fields (02-B).
+    email.value = savedEmail;
+    document.getElementById('fullName').value = savedName;
+    password.value = '';
+    document.getElementById('confirmPassword').value = '';
     password.type = 'password';
     eyeIcon.innerHTML = openEye;
     setTimeout(() => email.focus(), 0);
   }
+
+  // 01-B: make the trade-off explicit when someone opts out of the 3-minute idle sign-out.
+  const idleNote = document.querySelector('.idle-note');
+  function syncIdleNote() {
+    if (!idleNote) return;
+    idleNote.textContent = rememberMe.checked
+      ? 'You chose to stay signed in on this device. The 3-minute automatic sign-out is off.'
+      : 'For your security, you will be signed out after 3 minutes of inactivity.';
+  }
+  rememberMe.addEventListener('change', () => {
+    if (rememberMe.checked && !window.confirm('Keeping me logged in will disable the 3-minute automatic sign-out on this device. Only use this on a computer you trust. Continue?')) {
+      rememberMe.checked = false;
+    }
+    syncIdleNote();
+  });
 
   togglePw.addEventListener('click', () => {
     const show = password.type === 'password';
@@ -181,22 +224,22 @@
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     setStatus('', '');
+    if (window.FormValidation) FormValidation.clearErrors(form, summary);
     const mail = email.value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) {
-      setStatus('Please enter a valid email address.', 'error');
-      email.focus();
-      return;
-    }
-    if (mode !== 'forgot' && password.value.length < 8) {
-      setStatus('Password must be at least 8 characters.', 'error');
-      password.focus();
+    const errors = [];
+    if (!FormValidation.EMAIL_RE.test(mail)) errors.push({ input: email, message: 'Please enter a valid email address.' });
+    if (mode !== 'forgot' && password.value.length < 8) errors.push({ input: password, message: 'Password must be at least 8 characters.' });
+    if (errors.length) {
+      FormValidation.showErrors(form, errors, summary);
       return;
     }
     submitBtn.disabled = true;
     submitText.textContent = mode === 'forgot' ? 'Sending…' : 'Signing in…';
     try {
       const endpoint = mode === 'forgot' ? '/api/forgot' : '/api/auth/login';
-      const body = mode === 'forgot' ? { email: mail } : { email: mail, password: password.value };
+      const body = mode === 'forgot'
+        ? { email: mail }
+        : { email: mail, password: password.value, remember: rememberMe.checked };
       const res = await fetch(API + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -238,6 +281,9 @@
       if (data && data.user) window.location.replace('/app');
     } catch (e) { /* stay on the sign-in page */ }
   })();
+
+  // Initialise the interface language (EN / TH / 中文) and keep the dropdown in sync.
+  if (window.initI18n) window.initI18n();
 </script>
 </body>
 </html>

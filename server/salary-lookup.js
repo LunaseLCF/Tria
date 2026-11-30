@@ -41,6 +41,9 @@ const DEFAULT_METADATA = {
 };
 
 const MIN_SCORE = 30;
+// Category labels are short role names; require a near-complete match so a
+// query like "Marketing Manager" does not also highlight "Finance Manager".
+const CATEGORY_MIN_SCORE = 70;
 
 function casefold(value) {
   return String(value == null ? '' : value)
@@ -159,17 +162,99 @@ function cityMatches(city, entryCity) {
   return actual.includes(wanted) || anglicize(actual).includes(anglicize(wanted));
 }
 
-/** Fuzzy company search, mirroring salary_lookup.py search_company(). */
-function searchCompany(data, query, city) {
+// Country names users type into the location box (including common short
+// forms and Chinese names). The dataset stores the country in `company`.
+const COUNTRY_ALIASES = {
+  thailand: ['thailand', 'thai', 'th', '泰国', '泰國'],
+  malaysia: ['malaysia', 'malay', 'my', '马来西亚', '馬來西亞'],
+  vietnam: ['vietnam', 'viet nam', 'vn', '越南'],
+  china: ['china', 'chinese', 'cn', '中国', '中國'],
+};
+
+/** Country key for an entry, derived from its benchmark name or city. */
+function entryCountry(entry) {
+  const hay = `${entry?.company || ''} ${entry?.city || ''}`.toLowerCase();
+  for (const [country, aliases] of Object.entries(COUNTRY_ALIASES)) {
+    if (aliases.some(alias => hay.includes(alias))) return country;
+  }
+  return '';
+}
+
+/** True when the entry is in the requested country, or the requested city. */
+function locationMatches(location, entry) {
+  const wanted = String(location || '').toLowerCase().trim();
+  if (!wanted) return true; // blank = search every configured country
+  const country = entryCountry(entry);
+  if (country && COUNTRY_ALIASES[country].some(alias => alias === wanted || wanted.includes(alias))) return true;
+  return cityMatches(wanted, entry?.city);
+}
+
+/** All role labels available in the local benchmark dataset. */
+function availableRoles(data) {
+  const companies = Array.isArray(data?.companies) ? data.companies : [];
+  const roles = new Set();
+  companies.forEach(entry => Object.keys(getCategories(entry)).forEach(key => {
+    categoryLabels(key).slice(-1).forEach(label => roles.add(label));
+  }));
+  return [...roles].sort((a, b) => a.localeCompare(b));
+}
+
+/** All countries configured in the local benchmark dataset. */
+function availableCountries(data) {
+  const companies = Array.isArray(data?.companies) ? data.companies : [];
+  return [...new Set(companies.map(entryCountry).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+/** Human-readable forms of a category key, e.g. software_engineer_thb_per_year. */
+function categoryLabels(key) {
+  const raw = String(key || '').replace(/_/g, ' ').trim();
+  const compact = raw
+    .replace(/\b(thb|myr|vnd|cny|sgd|usd)\b/gi, '')
+    .replace(/\bper\s+year\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [...new Set([raw, compact].filter(Boolean))];
+}
+
+/**
+ * Fuzzy company search, mirroring salary_lookup.py search_company().
+ * The benchmark file stores roles as category keys under country "company"
+ * entries, so queries such as "Software Engineer" must also match categories
+ * (and cities), not just the company field.
+ */
+function searchCompany(data, query, location) {
   const companies = Array.isArray(data && data.companies) ? data.companies : [];
   const pre = precomputeQuery(query);
   const scored = [];
 
   for (const entry of companies) {
     if (!entry || typeof entry.company !== 'string') continue;
-    if (!cityMatches(city, entry.city)) continue;
-    const score = matchScoreOptimized(pre, entry.company);
-    if (score > 0) scored.push({ score, entry });
+    if (!locationMatches(location, entry)) continue;
+
+    let score = matchScoreOptimized(pre, entry.company);
+    let matchType = score > 0 ? 'company' : '';
+
+    const cityScore = entry.city ? matchScoreOptimized(pre, entry.city) : 0;
+    if (cityScore > score) {
+      score = cityScore;
+      matchType = 'city';
+    }
+
+    const matchedCategories = [];
+    const categories = getCategories(entry);
+    for (const key of Object.keys(categories)) {
+      let best = 0;
+      for (const label of categoryLabels(key)) {
+        best = Math.max(best, matchScoreOptimized(pre, label));
+      }
+      if (best >= CATEGORY_MIN_SCORE) matchedCategories.push(key);
+      if (best >= CATEGORY_MIN_SCORE && best > score) {
+        score = best;
+        matchType = 'category';
+      }
+    }
+
+    if (score >= MIN_SCORE) scored.push({ score, entry, matchedCategories, matchType });
   }
 
   scored.sort((a, b) => {
@@ -179,9 +264,12 @@ function searchCompany(data, query, city) {
     return 0;
   });
 
-  return scored
-    .filter(item => item.score >= MIN_SCORE)
-    .map(item => ({ ...item.entry, matchScore: item.score }));
+  return scored.map(item => ({
+    ...item.entry,
+    matchScore: item.score,
+    matchedCategories: item.matchedCategories,
+    matchType: item.matchType,
+  }));
 }
 
 /**
@@ -287,4 +375,8 @@ module.exports = {
   formatIndex,
   normalizeData,
   cityMatches,
+  locationMatches,
+  entryCountry,
+  availableRoles,
+  availableCountries,
 };

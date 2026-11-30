@@ -12,14 +12,16 @@ sample page : https://jobsearch-ai-z1t8.onrender.com/login
 - **Application Tracker** — CRUD pipeline from Draft → Active → Interview → Offer → Hired/Rejected
 - **LaTeX CV & Cover Letter** — Generate professional documents automatically
 - **Interview Prep** — STAR examples, likely questions, talking points; build a prep pack from a tracker job or from your own typed questions
-- **Resume Analysis** — Upload PDF/DOCX/TXT to auto-fill profile fields
+- **Resume Analysis** — Upload PDF/DOCX/TXT to auto-fill profile fields; derive salary, role, location and search-query filters from the CV
+- **AI CV Enhance** — Rewrite experience bullets and skills from the Profile page, with before/after examples in the selected language
+- **Remember Me** — Optional long-lived login session from the sign-in page
 - **Multi-language UI** — English, Thai, Chinese interface
 
 ## Tech Stack
 
-- **Backend**: Node.js (pure JavaScript, no frameworks or external dependencies)
+- **Backend**: Node.js with Express-style routing (no web framework)
 - **Frontend**: Vanilla JS SPA with CSS Grid/Flexbox
-- **Data Storage**: JSON files in `data/` directory
+- **Data Storage**: Local SQLite working database (`data/careercompass.sqlite`) plus optional Neon Postgres mirror for durable cloud storage. Users, sessions, profiles, LLM configuration, documents and photos are stored in both when `DATABASE_URL` is set.
 - **Resume Parsing**: Python scripts via subprocess (pypdf + python-docx)
 
 ## Requirements
@@ -33,7 +35,7 @@ sample page : https://jobsearch-ai-z1t8.onrender.com/login
 # Clone or copy the project
 cd ai-job-search-web
 
-# Install dependencies (none required for core functionality)
+# Install dependencies
 npm install
 
 # Run development server
@@ -46,6 +48,16 @@ PORT=8080 npm start
 ```
 
 Visit `http://localhost:3000` in your browser.
+
+## Neon Postgres (optional cloud storage)
+
+Set `DATABASE_URL` to the pooled connection string of your Neon branch (in `.env` or the hosting environment), then run:
+
+```bash
+node scripts/neon-setup.js
+```
+
+This creates all required tables in that Neon database and copies the current local SQLite data into it. Afterwards the app mirrors every write to Neon automatically. Use `node scripts/neon-setup.js --stats` to check row counts.
 
 ## Production Deployment
 

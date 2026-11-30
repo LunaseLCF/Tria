@@ -40,6 +40,7 @@ let currentPage = 'dashboard';
 let profileData = null;
 let currentUser = null;
 let entitlements = null;
+let sessionRemembered = false;
 
 // ---- Idle session timeout: sign out after 3 minutes without activity ----
 const IDLE_LIMIT_MS = 3 * 60 * 1000;
@@ -55,7 +56,7 @@ function startIdleWatchdog() {
   IDLE_EVENTS.forEach(evt => window.addEventListener(evt, markActivity, { passive: true }));
   clearInterval(idleTimer);
   idleTimer = setInterval(async () => {
-    if (!currentUser) return; // only watch signed-in sessions
+    if (!currentUser || sessionRemembered) return; // remember-me sessions stay signed in
     if (Date.now() - lastUserActivity < IDLE_LIMIT_MS) return;
     clearInterval(idleTimer);
     try { await API.post('auth/logout', {}); } catch (e) { /* ignore */ }
@@ -71,13 +72,13 @@ const PAGE_FEATURES = {
   interview: 'aiInterview',
   repo: 'repo',
   report: 'exports',
-  'llm-config': 'llmConfig',
+  'llm-config': 'llmView',
   admin: 'owner',
 };
 
 // Pages that require no feature gate (accessible to all logged-in users)
 const PUBLIC_PAGES = new Set([
-  'dashboard', 'search', 'evaluate', 'tracker', 'salary', 'profile', 'queries'
+  'dashboard', 'search', 'evaluate', 'cvdoctor', 'tracker', 'salary', 'profile', 'queries'
 ]);
 
 const OWNER_ONLY_FEATURES = new Set(['owner', 'repo', 'llmConfig']);
@@ -164,11 +165,15 @@ function applyAccessRules() {
     item.classList.toggle('nav-locked', !allowed);
     item.title = allowed ? '' : `Requires ${requiredPlanFor(feature)} plan`;
   });
-  // Owner-only tools should not be visible at all to other levels.
-  ['repo-nav-item', 'llm-config-nav-item', 'admin-nav-item'].forEach(id => {
+  // Owner-only tools are hidden from other plans. The LLM config page is now
+  // visible to everyone (llmView) but only lets each user manage their own
+  // models, so it is no longer in the owner-only list.
+  ['repo-nav-item', 'admin-nav-item'].forEach(id => {
     const nav = document.getElementById(id);
     if (nav) nav.hidden = !isOwner();
   });
+  const llmNav = document.getElementById('llm-config-nav-item');
+  if (llmNav) llmNav.hidden = !can('llmView');
 }
 
 function renderPage() {
@@ -179,6 +184,7 @@ function renderPage() {
     case 'dashboard': renderDashboard(); break;
     case 'search': renderSearch(); break;
     case 'evaluate': renderEvaluate(); break;
+    case 'cvdoctor': renderCVDoctor(); break;
     case 'apply': renderApply(); break;
     case 'tracker': renderTracker(); break;
     case 'interview': renderInterview(); break;
@@ -187,6 +193,7 @@ function renderPage() {
     case 'queries': renderQueries(); break;
     case 'repo': renderRepo(); break;
     case 'report': renderReport(); break;
+    case 'ad-video': renderAdVideo(); break;
     case 'llm-config': renderLLMConfig(); break;
     case 'admin': renderAdminPanel(); break;
   }
@@ -206,78 +213,79 @@ async function renderDashboard() {
   };
 
   document.getElementById('page-content').innerHTML = `
-    <h1 class="page-title">Dashboard</h1>
-    <p class="page-subtitle">Overview of your job search pipeline</p>
+    <h1 class="page-title">${escapeHtml(tr('Dashboard'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('Overview of your job search pipeline'))}</p>
+    ${aiOptInCard('stats')}
 
     <div class="grid grid-6" style="margin-bottom:20px">
-      <div class="stat-card active"><div class="stat-num">${stats.active}</div><div class="stat-label">Active</div></div>
-      <div class="stat-card drafted"><div class="stat-num">${stats.drafted}</div><div class="stat-label">Drafted</div></div>
-      <div class="stat-card interview"><div class="stat-num">${stats.interview}</div><div class="stat-label">Interview</div></div>
-      <div class="stat-card offer"><div class="stat-num">${stats.offer}</div><div class="stat-label">Offer</div></div>
-      <div class="stat-card hired"><div class="stat-num">${stats.hired}</div><div class="stat-label">Hired</div></div>
-      <div class="stat-card rejected"><div class="stat-num">${stats.rejected}</div><div class="stat-label">Rejected</div></div>
+      <div class="stat-card active"><div class="stat-num">${stats.active}</div><div class="stat-label">${escapeHtml(tr('Active'))}</div></div>
+      <div class="stat-card drafted"><div class="stat-num">${stats.drafted}</div><div class="stat-label">${escapeHtml(tr('Drafted'))}</div></div>
+      <div class="stat-card interview"><div class="stat-num">${stats.interview}</div><div class="stat-label">${escapeHtml(tr('Interview'))}</div></div>
+      <div class="stat-card offer"><div class="stat-num">${stats.offer}</div><div class="stat-label">${escapeHtml(tr('Offer'))}</div></div>
+      <div class="stat-card hired"><div class="stat-num">${stats.hired}</div><div class="stat-label">${escapeHtml(tr('Hired'))}</div></div>
+      <div class="stat-card rejected"><div class="stat-num">${stats.rejected}</div><div class="stat-label">${escapeHtml(tr('Rejected'))}</div></div>
     </div>
     ${stats.urgentDeadlines > 0 ? `
     <div class="alert alert-warning" style="margin-bottom:16px;padding:12px 16px">
-      <strong>${stats.urgentDeadlines} application${stats.urgentDeadlines === 1 ? ' has' : 's have'} deadline in the next 7 days</strong>. Check your Tracker page and follow up before they expire.
+      <strong>${stats.urgentDeadlines} ${escapeHtml(tr('application'))}${stats.urgentDeadlines === 1 ? ' ' + escapeHtml(tr('has')) : ' ' + escapeHtml(tr('s have'))} ${escapeHtml(tr('deadline in the next 7 days'))}</strong>. ${escapeHtml(tr('Check your Tracker page and follow up before they expire.'))}
     </div>` : ''}
 
     <div class="grid grid-2">
       <div class="chart-container">
-        <div class="chart-title">Application Funnel</div>
+        <div class="chart-title">${escapeHtml(tr('Application Funnel'))}</div>
         ${renderFunnel(stats.funnel, stats.totalApplications)}
       </div>
       <div class="chart-container">
-        <div class="chart-title">Profile Completion</div>
+        <div class="chart-title">${escapeHtml(tr('Profile Completion'))}</div>
         <div style="text-align:center;padding:20px">
           <div class="score-circle ${stats.profileComplete >= 75 ? 'strong' : stats.profileComplete >= 50 ? 'good' : stats.profileComplete >= 25 ? 'moderate' : 'weak'}" 
                style="width:80px;height:80px;font-size:24px;margin:0 auto 12px">
             ${stats.profileComplete}%
           </div>
-          <p style="color:var(--muted);font-size:13px">${stats.profileComplete >= 75 ? 'Profile ready for applications' : 'Complete your profile to improve results'}</p>
-          <button class="btn btn-primary btn-sm" onclick="document.querySelector('[data-page=profile]').click()" style="margin-top:8px">Edit Profile</button>
+          <p style="color:var(--muted);font-size:13px">${stats.profileComplete >= 75 ? escapeHtml(tr('Profile ready for applications')) : escapeHtml(tr('Complete your profile to improve results'))}</p>
+          <button class="btn btn-primary btn-sm" onclick="document.querySelector('[data-page=profile]').click()" style="margin-top:8px">${escapeHtml(tr('Edit Profile'))}</button>
         </div>
       </div>
     </div>
 
     <div class="grid grid-2" style="margin-top:16px">
       <div class="chart-container">
-        <div class="chart-title">By Sector</div>
+        <div class="chart-title">${escapeHtml(tr('By Sector'))}</div>
         ${renderBarChart(stats.sectors)}
       </div>
       <div class="chart-container">
-        <div class="chart-title">By Channel</div>
+        <div class="chart-title">${escapeHtml(tr('By Channel'))}</div>
         ${renderBarChart(stats.channels)}
       </div>
     </div>
 
     <div class="grid grid-3" style="margin-top:16px">
-      <div class="stat-card"><div class="stat-num">${stats.totalApplications}</div><div class="stat-label">Total Applications Sent</div></div>
-      <div class="stat-card"><div class="stat-num">${stats.seenJobs}</div><div class="stat-label">Jobs Discovered</div></div>
-      <div class="stat-card"><div class="stat-num">${stats.funnelRate}%</div><div class="stat-label">Funnel Rate (Past Resume Screen)</div></div>
+      <div class="stat-card"><div class="stat-num">${stats.totalApplications}</div><div class="stat-label">${escapeHtml(tr('Total Applications Sent'))}</div></div>
+      <div class="stat-card"><div class="stat-num">${stats.seenJobs}</div><div class="stat-label">${escapeHtml(tr('Jobs Discovered'))}</div></div>
+      <div class="stat-card"><div class="stat-num">${stats.funnelRate}%</div><div class="stat-label">${escapeHtml(tr('Funnel Rate (Past Resume Screen)'))}</div></div>
     </div>
   `;
 }
 
 function renderFunnel(funnel, total) {
-  if (!funnel || total === 0) return '<div class="empty-state">No applications yet</div>';
+  if (!funnel || total === 0) return `<div class="empty-state">${escapeHtml(tr('No applications yet'))}</div>`;
   const steps = [
-    { label: 'Applied', value: funnel.applied, color: 'var(--info)' },
-    { label: 'Interview', value: funnel.interview, color: 'var(--warning)' },
-    { label: 'Offer', value: funnel.offer, color: 'var(--accent-3)' },
-    { label: 'Hired', value: funnel.hired, color: 'var(--success)' },
+    { label: tr('Applied'), value: funnel.applied, color: 'var(--info)' },
+    { label: tr('Interview'), value: funnel.interview, color: 'var(--warning)' },
+    { label: tr('Offer'), value: funnel.offer, color: 'var(--accent-3)' },
+    { label: tr('Hired'), value: funnel.hired, color: 'var(--success)' },
   ];
   return steps.map(s => {
     const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
     return `<div class="funnel-step">
-      <div class="funnel-label">${s.label}</div>
+      <div class="funnel-label">${escapeHtml(s.label)}</div>
       <div class="funnel-bar"><div class="funnel-fill" style="width:${Math.max(pct, s.value > 0 ? 8 : 0)}%;background:${s.color}">${s.value} (${pct}%)</div></div>
     </div>`;
   }).join('');
 }
 
 function renderBarChart(data) {
-  if (!data || Object.keys(data).length === 0) return '<div class="empty-state">No data</div>';
+  if (!data || Object.keys(data).length === 0) return `<div class="empty-state">${escapeHtml(tr('No data'))}</div>`;
   const entries = Object.entries(data).sort((a, b) => b[1] - a[1]);
   const max = Math.max(...entries.map(e => e[1]));
   const colors = ['var(--accent)', 'var(--info)', 'var(--warning)', 'var(--accent-3)', 'var(--success)', 'var(--danger)'];
@@ -347,6 +355,7 @@ async function renderSearch() {
   ]);
 
   const queries = searchQueries.priorities || [];
+  window._searchQueries = queries; // used by "Search All Saved Queries"
   const profileLocation = (profile.identity && profile.identity.location) || '';
   window._jobProfileLocation = profileLocation;
   window._allSeenJobs = discovered.all || [];
@@ -355,7 +364,14 @@ async function renderSearch() {
   window._showAllJobs = false;
   const countryLabel = detectJobCountry(profileLocation);
   const criteria = window._jobProfileCriteria;
-  const defaultKeywords = (profile.searchConfig && profile.searchConfig.roleTitles || [])[0]
+  // Include every configured priority (and profile role), not just the first.
+  const allQueryTerms = [...new Set([
+    ...queries.flatMap(q => (q && Array.isArray(q.terms) ? q.terms : [])),
+    ...((profile.searchConfig && profile.searchConfig.roleTitles) || []),
+    ...(criteria.roles || []),
+  ].map(t => String(t || '').trim()).filter(Boolean))];
+  const defaultKeywords = allQueryTerms.join(', ') || (criteria.roles || [])[0] || '';
+  const siteKeywords = (profile.searchConfig && profile.searchConfig.roleTitles || [])[0]
     || (criteria.roles || [])[0] || '';
   const criteriaSummary = [
     (criteria.roles || []).length ? `${criteria.roles.length} target roles` : '',
@@ -364,87 +380,94 @@ async function renderSearch() {
   ].filter(Boolean).join(' · ') || 'no profile criteria';
 
   document.getElementById('page-content').innerHTML = `
-    <h1 class="page-title">Job Search</h1>
-    <p class="page-subtitle">Only jobs matching your profile are listed</p>
+    <h1 class="page-title">${escapeHtml(tr('Job Search'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('Only jobs matching your profile are listed'))}</p>
+    ${aiOptInCard('jobs/discovered')}
 
     <div class="alert alert-info" style="margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div>
-          <strong>Active location:</strong> ${profileLocation ? escapeHtml(tr(profileLocation)) : '<em>not set</em>'}
+          <strong>${escapeHtml(tr('Active location:'))}</strong> ${profileLocation ? escapeHtml(tr(profileLocation)) : `<em>${escapeHtml(tr('not set'))}</em>`}
           ${countryLabel ? ` <span class="badge badge-active">${escapeHtml(tr(countryLabel))}</span>` : ''}
-          <div style="font-size:12px;margin-top:3px">Matching against: ${escapeHtml(tr(criteriaSummary))}. Only jobs with a profile match and a matching location are listed.</div>
+          <div style="font-size:12px;margin-top:3px">${escapeHtml(tr('Matching against:'))} ${escapeHtml(tr(criteriaSummary))}. ${escapeHtml(tr('Only jobs with a profile match and a matching location are listed.'))}</div>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="document.querySelector('[data-page=profile]').click()">Change in Profile</button>
+        <button class="btn btn-secondary btn-sm" onclick="document.querySelector('[data-page=profile]').click()">${escapeHtml(tr('Change in Profile'))}</button>
       </div>
     </div>
 
     <div class="card" style="margin-bottom:14px">
-      <div class="card-title" style="margin-bottom:6px">📍 Job Sites for Your Location</div>
-      <p style="color:var(--muted);font-size:13px;margin:0 0 6px">Based on your profile location, these are the relevant job websites. Click any link to open a live search in your browser (works even on sites that block automated access).</p>
-      <p style="color:var(--muted);font-size:12px;margin:0 0 12px">Set your location in <a href="#" onclick="document.querySelector('[data-page=profile]').click()">Candidate Profile → Identity</a> to change these suggestions.</p>
+      <div class="card-title" style="margin-bottom:6px">📍 ${escapeHtml(tr('Job Sites for Your Location'))}</div>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${escapeHtml(tr('Based on your profile location, these are the relevant job websites. Click any link to open a live search in your browser (works even on sites that block automated access).'))}</p>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 12px">${escapeHtml(tr('Set your location in'))} <a href="#" onclick="document.querySelector('[data-page=profile]').click()">${escapeHtml(tr('Candidate Profile'))} → ${escapeHtml(tr('Identity'))}</a> ${escapeHtml(tr('to change these suggestions.'))}</p>
       <div class="form-group" style="max-width:420px">
-        <label>Keywords for site search links</label>
-        <input type="text" class="form-input" id="site-keywords" placeholder="e.g. Import Export Manager" value="${escapeHtml(defaultKeywords)}" oninput="loadJobSites()">
+        <label>${escapeHtml(tr('Keywords for site search links'))}</label>
+        <input type="text" class="form-input" id="site-keywords" placeholder="${escapeHtml(tr('e.g. Import Export Manager'))}" value="${escapeHtml(siteKeywords)}" oninput="loadJobSites()">
       </div>
-      <div id="job-sites-list"><div style="padding:12px"><div class="loader" style="display:inline-block"></div> Loading sites...</div></div>
+      <div id="job-sites-list"><div style="padding:12px"><div class="loader" style="display:inline-block"></div> ${escapeHtml(tr('Loading sites...'))}</div></div>
     </div>
 
     <div class="card" style="margin-bottom:14px">
-      <div class="card-title" style="margin-bottom:6px">🔍 Search Live Job APIs</div>
-      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Searches live listings from RemoteOK and Arbeitnow (public APIs) and saves matching jobs</p>
+      <div class="card-title" style="margin-bottom:6px">🔍 ${escapeHtml(tr('Search Live Job APIs'))}</div>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${escapeHtml(tr('Searches live listings from RemoteOK and Arbeitnow (public APIs) and saves matching jobs'))}</p>
       <div class="form-group">
-        <label>Keywords</label>
-        <input type="text" class="form-input" id="search-keywords" placeholder="e.g. Python, Data Scientist, Engineer"
+        <label>${escapeHtml(tr('Keywords (all saved queries are pre-filled)'))}</label>
+        <input type="text" class="form-input" id="search-keywords" placeholder="${escapeHtml(tr('e.g. Python, Data Scientist, Engineer'))}"
                value="${escapeHtml(defaultKeywords)}">
+        <p style="font-size:12px;color:var(--muted);margin:6px 0 0">${queries.length
+          ? `${escapeHtml(String(queries.length))} ${escapeHtml(tr('saved queries:'))} ${escapeHtml(queries.map(q => q.name || tr('Unnamed')).join(' · '))}`
+          : escapeHtml(tr('No saved queries yet — use Save As Query to add one.'))}</p>
       </div>
-      <button class="btn btn-primary" onclick="performSearch()">Search Live Jobs</button>
-      <button class="btn btn-secondary btn-sm" style="margin-left:8px" onclick="saveCurrentAsQuery()" title="Save current keywords as a searchable priority">💾 Save As Query</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="performSearch()">${escapeHtml(tr('Search Live Jobs'))}</button>
+        <button class="btn btn-secondary" onclick="performSearch(true)" title="${escapeHtml(tr('Run one search per saved query and combine the results'))}">${escapeHtml(tr('Search All Saved Queries'))} (${queries.length})</button>
+        <button class="btn btn-secondary btn-sm" onclick="saveCurrentAsQuery()" title="${escapeHtml(tr('Save current keywords as a searchable priority'))}">💾 ${escapeHtml(tr('Save As Query'))}</button>
+      </div>
       <div id="search-results" style="margin-top:16px"></div>
     </div>
 
     <div class="card" style="margin-bottom:14px">
-      <div class="card-title" style="margin-bottom:6px">🔗 Extract Jobs from a URL</div>
-      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Paste a job board URL — the system tries multiple methods to retrieve listings. If a site blocks automated access (HTTP 403), it automatically falls back to a text proxy and a related job-news search, and always gives you a direct browser link.</p>
+      <div class="card-title" style="margin-bottom:6px">🔗 ${escapeHtml(tr('Extract Jobs from a URL'))}</div>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${escapeHtml(tr('Paste a job board URL — the system tries multiple methods to retrieve listings. If a site blocks automated access (HTTP 403), it automatically falls back to a text proxy and a related job-news search, and always gives you a direct browser link.'))}</p>
       <div class="form-group">
-        <label>Job Page URL</label>
+        <label>${escapeHtml(tr('Job Page URL'))}</label>
         <input type="url" class="form-input" id="search-url" placeholder="https://www.jobthai.com/en/job/list  or  https://boards.greenhouse.io/companyname">
       </div>
-      <button class="btn btn-secondary" onclick="retrieveJobsFromUrl()">Extract Jobs from URL</button>
+      <button class="btn btn-secondary" onclick="retrieveJobsFromUrl()">${escapeHtml(tr('Extract Jobs from URL'))}</button>
       <div id="url-results" style="margin-top:16px"></div>
       <details style="margin-top:14px;border-top:1px solid var(--stroke);padding-top:12px">
-        <summary style="cursor:pointer;font-weight:600;color:var(--accent)">Sites blocking access? Paste the job listings text instead</summary>
-        <p style="color:var(--muted);font-size:13px;margin:8px 0">Open the site in your browser, select and copy the job listings (titles + company names), then paste below.</p>
+        <summary style="cursor:pointer;font-weight:600;color:var(--accent)">${escapeHtml(tr('Sites blocking access? Paste the job listings text instead'))}</summary>
+        <p style="color:var(--muted);font-size:13px;margin:8px 0">${escapeHtml(tr('Open the site in your browser, select and copy the job listings (titles + company names), then paste below.'))}</p>
         <textarea class="form-textarea" id="paste-jobs-text" rows="10" placeholder="Senior Python Engineer&#10;Acme Corp | London, UK&#10;Data Scientist&#10;TechCo | Remote"></textarea>
-        <button class="btn btn-secondary" style="margin-top:8px" onclick="parsePastedJobs()">Extract Jobs from Text</button>
+        <button class="btn btn-secondary" style="margin-top:8px" onclick="parsePastedJobs()">${escapeHtml(tr('Extract Jobs from Text'))}</button>
         <div id="paste-results" style="margin-top:12px"></div>
       </details>
     </div>
 
     <div class="card" style="margin-bottom:14px">
-      <div class="card-title" style="margin-bottom:6px">⚙️ Add Your Own Job Website</div>
-      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Add a job site you want to search. Use <code>{q}</code> for keywords and <code>{l}</code> for location in the URL, e.g. <code>https://example.com/jobs?q={q}&location={l}</code></p>
+      <div class="card-title" style="margin-bottom:6px">⚙️ ${escapeHtml(tr('Add Your Own Job Website'))}</div>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${escapeHtml(tr('Add a job site you want to search. Use'))} <code>{q}</code> ${escapeHtml(tr('for keywords and'))} <code>{l}</code> ${escapeHtml(tr('for location in the URL, e.g.'))} <code>https://example.com/jobs?q={q}&location={l}</code></p>
       <div class="grid grid-2">
-        <div class="form-group"><label>Site Name</label><input type="text" class="form-input" id="custom-site-name" placeholder="e.g. My Local Jobs"></div>
-        <div class="form-group"><label>Search URL Template</label><input type="text" class="form-input" id="custom-site-url" placeholder="https://example.com/jobs?q={q}&location={l}"></div>
+        <div class="form-group"><label>${escapeHtml(tr('Site Name'))}</label><input type="text" class="form-input" id="custom-site-name" placeholder="${escapeHtml(tr('e.g. My Local Jobs'))}"></div>
+        <div class="form-group"><label>${escapeHtml(tr('Search URL Template'))}</label><input type="text" class="form-input" id="custom-site-url" placeholder="https://example.com/jobs?q={q}&location={l}"></div>
       </div>
-      <button class="btn btn-primary" onclick="addCustomSite()">Add Website</button>
+      <button class="btn btn-primary" onclick="addCustomSite()">${escapeHtml(tr('Add Website'))}</button>
       <div id="custom-sites-list" style="margin-top:12px"></div>
     </div>
 
     <div class="card">
       <div class="card-header" style="margin-bottom:12px">
-        <div class="card-title" id="discovered-title">Discovered Jobs</div>
+        <div class="card-title" id="discovered-title">${escapeHtml(tr('Discovered Jobs'))}</div>
         <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
-          <input type="checkbox" id="show-all-jobs" onchange="window._showAllJobs=this.checked; renderDiscoveredJobs()"> Show all locations
+          <input type="checkbox" id="show-all-jobs" onchange="window._showAllJobs=this.checked; renderDiscoveredJobs()"> ${escapeHtml(tr('Show all locations'))}
         </label>
       </div>
       <div id="discovered-jobs-container"></div>
     </div>
 
     ${queries.length > 0 ? `<div class="card">
-      <div class="card-title" style="margin-bottom:12px">Configured Search Priorities</div>
+      <div class="card-title" style="margin-bottom:12px">${escapeHtml(tr('Configured Search Priorities'))}</div>
       ${queries.map((q, i) => `<div style="padding:8px 0;border-bottom:1px solid var(--stroke)">
-        <strong>Priority ${i + 1}: ${escapeHtml(q.name || 'Unnamed')}</strong><br>
+        <strong>${escapeHtml(tr('Priority'))} ${i + 1}: ${escapeHtml(q.name || tr('Unnamed'))}</strong><br>
         <span style="font-size:13px;color:var(--muted)">${escapeHtml((q.terms || []).join(', '))}</span>
       </div>`).join('')}
     </div>` : ''}
@@ -573,26 +596,91 @@ async function removeCustomSite(id) {
   });
 }
 
-async function performSearch() {
-  const keywords = document.getElementById('search-keywords').value.trim();
+/**
+ * Search live job boards. With allQueries=true, every saved priority is run as
+ * its own search and the results are combined (deduplicated by URL).
+ */
+async function performSearch(allQueries = false) {
+  const input = document.getElementById('search-keywords');
+  const keywords = (input?.value || '').trim();
   const resultsDiv = document.getElementById('search-results');
+  if (!resultsDiv) return;
   resultsDiv.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:12px"><div class="loader"></div> Searching live job boards...</div>';
 
+  let searches = [{ label: keywords || 'Current keywords', terms: keywords }];
+  if (allQueries) {
+    const saved = Array.isArray(window._searchQueries) ? window._searchQueries : [];
+    const fromSaved = saved.slice(0, 20).map(q => {
+      const terms = [...new Set([
+        ...(Array.isArray(q?.terms) ? q.terms : []),
+        ...(Array.isArray(q?.websearch) ? q.websearch : []),
+      ].map(t => String(t || '').trim()).filter(Boolean))];
+      return { label: String(q?.name || terms[0] || 'Saved query'), terms: terms.join(', ') };
+    }).filter(q => q.terms);
+    if (fromSaved.length) searches = fromSaved;
+    else if (!keywords) {
+      resultsDiv.innerHTML = `<div class="alert alert-warning">No saved queries found. Add one in the Queries page or use Save As Query.</div>`;
+      return;
+    }
+  } else if (!keywords) {
+    resultsDiv.innerHTML = `<div class="alert alert-warning">Enter some keywords to search.</div>`;
+    return;
+  }
+
   try {
-    const result = await API.post('jobs/search', { keywords, limit: 40, location: window._jobProfileLocation || '' });
-    if (!result.ok && !result.jobs?.length) {
-      resultsDiv.innerHTML = `<div class="alert alert-danger">Search failed: ${escapeHtml(result.error || 'Unknown error')}</div>`;
-      return;
-    }
-    const jobs = result.jobs || [];
+    const responses = await Promise.all(searches.map(async q => {
+      try {
+        const r = await API.post('jobs/search', { keywords: q.terms, limit: 40, location: window._jobProfileLocation || '', language: currentUILanguage() });
+        return { q, r };
+      } catch (e) {
+        return { q, error: e?.data?.error || e.message };
+      }
+    }));
+
+    const seen = new Set();
+    const jobs = [];
+    const allErrors = [];
+    const summary = [];
+    const aiPayloads = [];
+    let searchedLocation = window._jobProfileLocation || '';
+    responses.forEach(({ q, r, error }) => {
+      if (error) { allErrors.push(`${q.label}: ${error}`); return; }
+      if (r.errors && r.errors.length) allErrors.push(...r.errors.map(e => `${q.label}: ${e}`));
+      if (r && (r.aiInsight || r.ai)) aiPayloads.push(r);
+      searchedLocation = r.location || searchedLocation;
+      let added = 0;
+      (r.jobs || []).forEach(j => {
+        const key = (j.url || `${j.title}|${j.company}`).toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        jobs.push(j);
+        added++;
+      });
+      summary.push(`${escapeHtml(q.label)} (${added})`);
+    });
+
+    const aiCombined = aiPayloads.length === 1 ? aiPayloads[0] : aiPayloads.length ? {
+      aiInsight: {
+        headline: aiPayloads.map(p => p.aiInsight?.headline).filter(Boolean).join(' ').slice(0, 500),
+        details: aiPayloads.flatMap(p => p.aiInsight?.details || []).slice(0, 4),
+        suggestions: aiPayloads.flatMap(p => p.aiInsight?.suggestions || []).slice(0, 4),
+        caveat: '',
+      },
+      ai: { enabled: true, source: 'ai' },
+    } : null;
+
     if (jobs.length === 0) {
-      resultsDiv.innerHTML = `<div class="alert alert-warning">No live jobs for "${escapeHtml(keywords)}" matched your profile and ${escapeHtml(tr(window._jobProfileLocation || 'your location'))}. Try broader keywords or update your profile roles/skills.</div>`;
+      resultsDiv.innerHTML = `<div class="alert alert-warning">No live jobs from ${searches.length} quer${searches.length === 1 ? 'y' : 'ies'} matched your profile and ${escapeHtml(tr(searchedLocation || 'your location'))}. Try broader keywords or update your profile roles/skills.${allErrors.length ? `<br><span style="font-size:12px">${escapeHtml(allErrors.join('; '))}</span>` : ''}</div>${aiInsightHtml(aiCombined)}`;
       return;
     }
-    const errNote = (result.errors && result.errors.length)
-      ? `<div class="alert alert-warning" style="font-size:12px;margin-top:8px">Some sources were unavailable: ${escapeHtml(result.errors.join('; '))}</div>` : '';
+    const scopeNote = allQueries
+      ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Searched ${searches.length} saved quer${searches.length === 1 ? 'y' : 'ies'}: ${summary.join(' · ')}</div>`
+      : '';
+    const errNote = allErrors.length
+      ? `<div class="alert alert-warning" style="font-size:12px;margin-top:8px">Some sources were unavailable: ${escapeHtml(allErrors.join('; '))}</div>` : '';
     resultsDiv.innerHTML = `
-      <div class="alert alert-success">Found ${jobs.length} live job postings matching your profile and <strong>${escapeHtml(result.location || window._jobProfileLocation || 'your location')}</strong>${result.profileMatched !== undefined ? ` (${result.profileMatched} of ${result.profileTotal} location-matched jobs passed the profile filter)` : ''}${result.errors?.length ? ' (some sources unavailable)' : ''}. Click "Save & Evaluate" to score a job against your profile.</div>
+      <div class="alert alert-success">Found ${jobs.length} live job postings matching your profile and <strong>${escapeHtml(searchedLocation || 'your location')}</strong>. Click "Save & Evaluate" to score a job against your profile.</div>
+      ${scopeNote}
       <div class="table-container" style="margin-top:12px;max-height:420px;overflow:auto">
         <table>
           <tr><th>Title</th><th>Company</th><th>Location</th><th>Source</th><th>Action</th></tr>
@@ -606,12 +694,31 @@ async function performSearch() {
         </table>
       </div>
       ${errNote}
+      ${aiInsightHtml(aiCombined)}
     `;
     window._liveSearchJobs = jobs;
   } catch (e) {
     resultsDiv.innerHTML = `<div class="alert alert-danger">Search failed: ${escapeHtml(e.message)}</div>`;
   }
 }
+
+/** Save the current keyword input as a new search priority. */
+async function saveCurrentAsQuery() {
+  const keywords = (document.getElementById('search-keywords')?.value || '').trim();
+  if (!keywords) { tAlert('Enter keywords first.'); return; }
+  const terms = [...new Set(keywords.split(/[,，\n]/).map(s => s.trim()).filter(Boolean))];
+  const name = terms.slice(0, 2).join(' / ').slice(0, 60) || 'Saved query';
+  try {
+    const result = await API.post('search-queries/priorities', { name, terms, websearch: [keywords] });
+    if (!result.ok) throw new Error(result.error || 'Save failed');
+    window._searchQueries = result.priorities || [];
+    tAlert(`Saved query: ${name}`);
+    renderSearch();
+  } catch (err) {
+    tAlert('Save failed: ' + (err?.data?.error || err.message || err));
+  }
+}
+window.saveCurrentAsQuery = saveCurrentAsQuery;
 
 async function retrieveJobsFromUrl(options = {}) {
   const url = document.getElementById('search-url').value.trim();
@@ -802,7 +909,7 @@ async function runEvaluation() {
   const resultsDiv = document.getElementById('eval-results');
   resultsDiv.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:20px"><div class="loader"></div> Evaluating fit...</div>';
 
-  const result = await API.post('evaluate', { posting });
+  const result = await API.post('evaluate', { posting, language: currentUILanguage() });
 
   const scoreClass = result.overall >= 75 ? 'strong' : result.overall >= 60 ? 'good' : result.overall >= 45 ? 'moderate' : result.overall >= 30 ? 'weak' : 'poor';
 
@@ -842,6 +949,7 @@ async function runEvaluation() {
       </div>
 
       <div class="alert alert-info" style="font-size:13px;margin-bottom:16px"><strong>Summary:</strong> ${escapeHtml(result.summary || '')}</div>
+      ${aiInsightHtml(result)}
 
       ${result.eligibilityGate.verdict !== 'PASS' ? `<div class="alert alert-warning"><strong>Eligibility ${result.eligibilityGate.verdict}:</strong> ${escapeHtml(result.eligibilityGate.note)}${reasonList(result.eligibilityGate.reasons)}</div>` : ''}
       ${result.languageGate.verdict === 'FAIL' ? `<div class="alert alert-danger"><strong>Language Gate FAILED:</strong> ${escapeHtml(result.languageGate.note)}${reasonList(result.languageGate.reasons)}</div>` : ''}
@@ -886,6 +994,209 @@ async function runEvaluation() {
 
 function proceedToApply() {
   document.querySelector('[data-page=apply]').click();
+}
+
+// ============ CV Doctor: dual scorecard + parse-first diagnosis ============
+let _cvDoctorTracker = [];
+
+async function renderCVDoctor() {
+  // Load tracker entries that have a saved job posting, for the JD picker.
+  try { _cvDoctorTracker = await API.get('tracker'); } catch (e) { _cvDoctorTracker = []; }
+  const withPosting = _cvDoctorTracker.map((t, i) => ({ t, i })).filter(x => x.t.job_posting || x.t.posting);
+
+  document.getElementById('page-content').innerHTML = `
+    <h1 class="page-title">${escapeHtml(tr('Job Fit Analysis'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('See exactly where this job fits you — and where it does not — with the evidence behind each point.'))}</p>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('1. Choose a target job'))}</div></div>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 10px">${escapeHtml(tr('Pick a saved application or paste a job posting. We compare it against your profile and cite the exact evidence for every claim.'))}</p>
+      <div class="form-group" style="margin-bottom:10px">
+        <label>${escapeHtml(tr('Saved application with a job posting'))}</label>
+        <select id="cvdoc-job-select" class="form-select" onchange="onCVDoctorJobChange()">
+          <option value="">${escapeHtml(tr('— None (select a job below) —'))}</option>
+          ${withPosting.map(x => `<option value="${x.i}">${escapeHtml((x.t.company || 'Company') + ' — ' + (x.t.role || x.t.title || 'Role'))}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>${escapeHtml(tr('Or paste a job posting'))}</label>
+        <textarea class="form-textarea" id="cvdoc-posting" rows="5" placeholder="${escapeHtml(tr('Paste the job posting text here...'))}"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="runCVDoctor()">${escapeHtml(tr('Analyze This Job'))}</button>
+        <button class="btn btn-secondary" onclick="renderCVDoctor()">${escapeHtml(tr('Reset'))}</button>
+      </div>
+    </div>
+
+    <div id="cvdoctor-results"></div>
+  `;
+}
+
+function onCVDoctorJobChange() {
+  const sel = document.getElementById('cvdoc-job-select');
+  const ta = document.getElementById('cvdoc-posting');
+  if (!sel || !ta) return;
+  const idx = sel.value;
+  if (!idx) return;
+  const entry = _cvDoctorTracker[parseInt(idx, 10)];
+  const raw = entry && (entry.job_posting || entry.posting);
+  if (raw) ta.value = typeof raw === 'string' ? raw : [raw.title, raw.company, raw.description].filter(Boolean).join('\n');
+}
+
+function jobFitTone(score) {
+  if (score === null || score === undefined) return 'poor';
+  if (score >= 75) return 'strong';
+  if (score >= 55) return 'good';
+  if (score >= 35) return 'moderate';
+  return 'weak';
+}
+
+function jobFitVerdictText(tone) {
+  const m = {
+    good: 'Overall a strong fit — worth applying; your core experience lines up with this role.',
+    mixed: 'A partial fit — you can apply, but strengthen a few points before you do.',
+    caution: 'There are hard gaps to confirm before applying — these can filter you out.',
+    poor: 'Low fit — your profile differs significantly from what this job asks for.',
+    unknown: 'Not enough information in your profile to judge — complete it first for a reliable answer.',
+  };
+  return m[tone] || m.mixed;
+}
+
+async function runCVDoctor() {
+  const results = document.getElementById('cvdoctor-results');
+  if (!results) return;
+  const posting = (document.getElementById('cvdoc-posting')?.value || '').trim();
+  const selVal = document.getElementById('cvdoc-job-select')?.value;
+  if (!posting && (selVal === undefined || selVal === '')) {
+    results.innerHTML = `<div class="alert alert-info">${escapeHtml(tr('Select or paste a job posting first — we cannot judge fit without a specific job.'))}</div>`;
+    return;
+  }
+  const body = { language: currentUILanguage() };
+  if (posting) body.posting = posting;
+  else body.trackerIndex = selVal;
+
+  results.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:20px"><div class="loader"></div> ${escapeHtml(tr('AI is comparing this job with your profile...'))}</div>`;
+
+  let data;
+  const lang = currentUILanguage();
+  try { data = await API.post(`job-fit?ai=1&lang=${encodeURIComponent(lang)}`, body); }
+  catch (e) {
+    results.innerHTML = `<div class="alert alert-warning">${escapeHtml(tr('Analysis failed:'))} ${escapeHtml(e.message || tr('unknown error'))}</div>`;
+    return;
+  }
+  window._cvDoctorData = data;
+  results.innerHTML = jobFitResultsHtml(data);
+}
+
+function jobFitEvidenceHtml(ev) {
+  if (!ev) return '';
+  return `<div style="font-size:12px;color:var(--muted);margin-top:3px">
+    ${escapeHtml(tr('Source:'))} ${escapeHtml(ev.source)} · ${escapeHtml(tr('Your evidence:'))} <span style="color:var(--text)">“${escapeHtml(ev.quote)}”</span>
+  </div>`;
+}
+
+function jobFitResultsHtml(data) {
+  if (data.needsJob || !data.hasPosting) {
+    return `<div class="alert alert-info">${escapeHtml(tr('Select or paste a job posting first — we cannot judge fit without a specific job.'))}</div>`;
+  }
+  const matches = data.matches || [];
+  const gaps = data.gaps || [];
+  const unknowns = data.unknowns || [];
+  const hardGaps = gaps.filter(g => g.severity === 'hard');
+  const softGaps = gaps.filter(g => g.severity === 'soft');
+  const tone = (data.verdict && data.verdict.tone) || 'mixed';
+  const verdictHtml = `
+    <div class="card" style="border-color:var(--accent);margin-bottom:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="font-size:16px;font-weight:600">${escapeHtml(tr('Verdict'))}</div>
+        <div><span class="stat-num" style="font-size:30px">${data.score === null ? '—' : data.score}</span><span style="font-size:14px;color:var(--muted)">/100</span></div>
+      </div>
+      <p style="font-size:14px;margin:8px 0 0">${escapeHtml(tr(jobFitVerdictText(tone)))}</p>
+      ${data.postingLabel ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">${escapeHtml(tr('Target:'))} ${escapeHtml(data.postingLabel)}</div>` : ''}
+    </div>`;
+
+  const strongMatches = matches.filter(m => m.type === 'strong');
+  const listedMatches = matches.filter(m => m.type === 'listed');
+  const matchItem = (m, label) => `
+    <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
+      <div style="font-size:14px;font-weight:600">✓ ${escapeHtml(m.requirement)} <span class="badge badge-active" style="margin-left:6px">${escapeHtml(tr(label))}</span></div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(m.reason)}</div>
+      ${jobFitEvidenceHtml(m)}
+    </div>`;
+
+  const fitsHtml = `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('✅ Where you FIT — and why'))}</div></div>
+      ${matches.length
+        ? strongMatches.map(m => matchItem(m, 'Strong match')).join('') + listedMatches.map(m => matchItem(m, 'Listed, not proven')).join('')
+        : `<p style="font-size:13px;color:var(--muted)">${escapeHtml(tr('No clear matches found for this job.'))}</p>`}
+    </div>`;
+
+  const gapItem = g => `
+    <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
+      <div style="font-size:14px;font-weight:600">✗ ${escapeHtml(g.requirement)}
+        <span class="badge ${g.severity === 'hard' ? 'badge-rejected' : 'badge-interview'}" style="margin-left:6px">${escapeHtml(tr(g.severity === 'hard' ? 'Hard gap' : 'Weak evidence'))}</span></div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(g.reason)}</div>
+      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('What to do:'))}</strong> ${escapeHtml(g.fix || '')}</div>
+    </div>`;
+
+  const gapsHtml = `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('❌ Where you do NOT fit — and why'))}</div></div>
+      ${gaps.length
+        ? hardGaps.map(gapItem).join('') + softGaps.map(gapItem).join('')
+        : `<p style="font-size:13px;color:var(--muted)">${escapeHtml(tr('No gaps found — you meet every stated requirement.'))}</p>`}
+    </div>`;
+
+  // Undeterminable items: the JD asks for something the profile has no data
+  // for, so no fit judgement is possible. Shown prominently with the reason.
+  const unknownItem = u => `
+    <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
+      <div style="font-size:14px;font-weight:600">? ${escapeHtml(u.requirement)}
+        <span class="badge badge-drafted" style="margin-left:6px">${escapeHtml(tr('Cannot judge'))}</span></div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(u.reason)}</div>
+      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('How to make it judgeable:'))}</strong> ${escapeHtml(u.fix || '')}</div>
+    </div>`;
+  const unknownsHtml = unknowns.length ? `
+    <div class="card" style="margin-bottom:16px;border-color:var(--warning)">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('⚠️ Cannot judge — missing information'))}</div></div>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 8px">${escapeHtml(tr('These job requirements could not be checked because your profile has no data for them. They are not counted as a match or a gap.'))}</p>
+      ${unknowns.map(unknownItem).join('')}
+    </div>` : '';
+
+  // A direct recommendation derived from the hard gaps and unknowns.
+  const advice = hardGaps.length
+    ? tr('There are hard gaps. If you truly meet them, add the missing information to your profile first. If not, this job is likely not realistic — look for similar roles without those requirements.')
+    : unknowns.length
+      ? tr('Several points cannot be judged because your profile is missing data. Fill in those details first — then the fit result will be trustworthy.')
+      : softGaps.length
+        ? tr('You are a reasonable fit. Before applying, add real evidence for the unproven points — only where it is true for you.')
+        : tr('You fit this job well. Apply, and tailor your summary to the role.');
+  const adviceHtml = `
+    <div class="alert ${tone === 'good' ? 'alert-info' : 'alert-warning'}" style="margin-bottom:16px">
+      <strong>${escapeHtml(tr('My advice:'))}</strong> ${escapeHtml(advice)}
+    </div>`;
+
+  // AI's plain-language review, rendered inline from the same click. If the
+  // AI service is unavailable, the local analysis above still stands on its
+  // own — show a short neutral note instead of a raw technical error.
+  const aiHtml = (data.aiInsight)
+    ? aiInsightHtml(data)
+    : `<div style="font-size:12px;color:var(--muted);padding:2px 0 12px">${escapeHtml(tr('AI review is temporarily unavailable — the analysis above is based on your profile and the job posting.'))}</div>`;
+
+  // Secondary: keyword coverage, kept compact and clearly labelled.
+  const secondaryHtml = `
+    <div class="card" style="border-color:var(--neutral)">
+      <div class="card-title" style="font-size:13px">${escapeHtml(tr('Supporting detail: keyword coverage'))}</div>
+      <p style="font-size:12px;color:var(--muted);margin:4px 0 6px">
+        ${escapeHtml(tr('Matched:'))} ${(data.matchedKeywords || []).slice(0, 10).map(k => escapeHtml(k)).join(', ') || '—'}
+      </p>
+      <p style="font-size:12px;color:var(--muted);margin:0">
+        ${escapeHtml(tr('Not found in your profile:'))} ${(data.missingKeywords || []).slice(0, 10).map(k => escapeHtml(k)).join(', ') || '—'}
+      </p>
+    </div>`;
+
+  return verdictHtml + adviceHtml + fitsHtml + gapsHtml + unknownsHtml + aiHtml + secondaryHtml;
 }
 
 // ============ Apply Workflow ============
@@ -1170,9 +1481,10 @@ async function renderTracker() {
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">${escapeHtml(tr('Application Tracker'))}</h1>
     <p class="page-subtitle">${escapeHtml(tr('Track every application from drafted to outcome — add new applications via the Apply Workflow page'))}</p>
+    ${aiOptInCard('tracker/insights')}
 
     <div class="table-container">
-      ${tracker.length === 0 ? '<div class="empty-state">No applications tracked yet.</div>' :
+      ${tracker.length === 0 ? `<div class="empty-state">${escapeHtml(tr('No applications tracked yet.'))}</div>` :
         `<table>
           <tr><th>${escapeHtml(tr('Date'))}</th><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('Role'))}</th><th>${escapeHtml(tr('Channel'))}</th><th>${escapeHtml(tr('Contact'))}</th><th>${escapeHtml(tr('Status'))}</th><th>${escapeHtml(tr('Deadline'))}</th><th>${escapeHtml(tr('Follow-up'))}</th><th>${escapeHtml(tr('Rej. Reason'))}</th><th>${escapeHtml(tr('Actions'))}</th></tr>
           ${tracker.map((t, i) => `<tr>
@@ -1186,13 +1498,13 @@ async function renderTracker() {
             <td>${t.next_followup || (t.last_touched || '-')}</td>
             <td style="font-size:11px;color:var(--muted)">${escapeHtml((t.rejection_stage?t.rejection_stage+' | ':'')+(t.rejection_reason||''))}</td>
             <td>
-              ${t.cv_latex ? `<button class="btn btn-secondary btn-sm" onclick="viewCV(${i})" title="View generated CV">📄</button>` : ''}
-              ${t.cl_latex ? `<button class="btn btn-secondary btn-sm" onclick="viewCL(${i})" title="View Cover Letter">✉️</button>` : ''}
-              ${t.tailor_summary ? `<button class="btn btn-secondary btn-sm" onclick="viewTailoring(${i})" title="View HR tailoring details">🔍</button>` : ''}
-              ${t.job_posting ? `<button class="btn btn-secondary btn-sm" onclick="viewJobPosting(${i})" title="View saved job posting">📝</button>` : ''}
-              <button class="btn btn-primary btn-sm" onclick="prepForInterview(${i})">🎤 Prep</button>
-              <button class="btn btn-secondary btn-sm" onclick="editTrackerEntry(${i})">Edit</button>
-              <button class="btn btn-danger btn-sm" onclick="deleteTrackerEntry(${i})">Delete</button>
+              ${t.cv_latex ? `<button class="btn btn-secondary btn-sm" onclick="viewCV(${i})" title="${escapeHtml(tr('View generated CV'))}">📄</button>` : ''}
+              ${t.cl_latex ? `<button class="btn btn-secondary btn-sm" onclick="viewCL(${i})" title="${escapeHtml(tr('View Cover Letter'))}">✉️</button>` : ''}
+              ${t.tailor_summary ? `<button class="btn btn-secondary btn-sm" onclick="viewTailoring(${i})" title="${escapeHtml(tr('View HR tailoring details'))}">🔍</button>` : ''}
+              ${t.job_posting ? `<button class="btn btn-secondary btn-sm" onclick="viewJobPosting(${i})" title="${escapeHtml(tr('View saved job posting'))}">📝</button>` : ''}
+              <button class="btn btn-primary btn-sm" onclick="prepForInterview(${i})">🎤 ${escapeHtml(tr('Prep'))}</button>
+              <button class="btn btn-secondary btn-sm" onclick="editTrackerEntry(${i})">${escapeHtml(tr('Edit'))}</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteTrackerEntry(${i})">${escapeHtml(tr('Delete'))}</button>
             </td>
           </tr>`).join('')}
         </table>`
@@ -1691,7 +2003,7 @@ function renderPrepPack(prep, options = {}) {
   if (!resultsDiv) return;
   const custom = !!options.custom;
   const sourceBadge = prep.source === 'ai'
-    ? '<span class="badge badge-active" style="margin-left:8px">AI</span>'
+    ? `<span class="badge badge-active" style="margin-left:8px">AI</span>${prep.servedFromCache ? `<span class="badge" style="margin-left:4px;font-size:11px" title="${escapeHtml(tr('This answer was saved locally the first time and is now served without re-calling the AI.'))}">${escapeHtml(tr('from local cache'))}</span>` : ''}`
     : (prep.warning ? `<span class="badge badge-rejected" style="margin-left:8px">${escapeHtml(tr('Local fallback:'))} ${escapeHtml(prep.warning)}</span>` : '');
 
   const answersHtml = custom ? `
@@ -1822,17 +2134,23 @@ async function renderLLMConfig() {
     models.map(m => `<option value="${escapeHtml(m.id)}"${active === m.id ? ' selected' : ''}>${escapeHtml(m.label || m.model)}</option>`).join('');
 
   const rows = models.length ? models.map(m => {
+    const canManage = m.canManage === true;
+    const owner = m.ownerName || (m.ownerId === config.currentUserId ? tr('You') : '');
+    const actions = canManage
+      ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
+           <button class="btn btn-secondary btn-sm" onclick="editLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Edit'))}</button>
+           <button class="btn btn-secondary btn-sm" onclick="testLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Test'))}</button>
+           <button class="btn btn-danger btn-sm" onclick="removeLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Remove'))}</button>
+         </div>`
+      : `<span class="badge badge-drafted" title="${escapeHtml(tr('Only the creator can edit, test or remove this model'))}">${escapeHtml(tr('View only'))}</span>`;
     return `
       <div class="llm-model-card" data-model-id="${escapeHtml(m.id)}" style="padding:12px;margin-bottom:8px;background:var(--bg);border-radius:6px">
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
           <div><strong>${escapeHtml(m.label || m.model)}</strong> <span class="llm-model-status">${llmModelStatusHtml(m)}</span>
             <div style="font-size:12px;color:var(--muted)">${escapeHtml(m.provider)} · ${escapeHtml(m.model)}${m.baseUrl ? ' · ' + escapeHtml(m.baseUrl) : ''}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(tr('Added by:'))} ${escapeHtml(owner || tr('Unknown'))}${m.keyMasked ? ' · ' + escapeHtml(tr('API key hidden')) : ''}</div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="btn btn-secondary btn-sm" onclick="editLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Edit'))}</button>
-            <button class="btn btn-secondary btn-sm" onclick="testLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Test'))}</button>
-            <button class="btn btn-danger btn-sm" onclick="removeLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Remove'))}</button>
-          </div>
+          ${actions}
         </div>
         <div class="llm-model-test-result" style="margin-top:8px"></div>
       </div>`;
@@ -1840,7 +2158,7 @@ async function renderLLMConfig() {
 
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">LLM Config <span id="llm-health-badge"><span class="badge badge-draft" style="margin-left:8px">${escapeHtml(tr('Checking...'))}</span></span></h1>
-    <p class="page-subtitle">${escapeHtml(tr('Configure multiple LLM models and choose one, or let the system pick a working model automatically'))}</p>
+    <p class="page-subtitle">${escapeHtml(tr('All models are visible to everyone. Only the person who added a model can edit, test or remove it.'))}</p>
 
     <div class="card">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Active Model'))}</div></div>
@@ -1878,14 +2196,17 @@ async function renderLLMConfig() {
       </div>
     </div>
 
+    ${isOwner() ? `
     <div class="card" style="margin-top:16px">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Saved Configurations'))}</div></div>
       <div style="padding:16px">
         <p style="font-size:12px;color:var(--muted);margin:0">${escapeHtml(tr('Configuration storage path:'))} <code>${escapeHtml(config.storagePath || 'data/llm-config.json')}</code></p>
+        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">${escapeHtml(tr('Models are shared across this workspace. You can see every model, but only models you added can be edited, tested or removed. Other users’ API keys are hidden.'))}</p>
       </div>
-    </div>
+    </div>` : ''}
   `;
-  fillLLMForm(models[0] || null);
+  const myModel = models.find(m => m.canManage) || null;
+  fillLLMForm(myModel);
   if (config.configured) runLLMHealthCheck(true);
   else updateLLMBadge(false);
 }
@@ -1942,11 +2263,21 @@ async function saveLLMModel() {
 
 async function editLLMModel(id) {
   const model = (window._llmConfig?.models || []).find(m => m.id === id);
-  if (model) fillLLMForm(model);
+  if (!model) return;
+  if (!model.canManage) {
+    showLLMStatus(tr('You can only edit models you created'), 'error');
+    return;
+  }
+  fillLLMForm(model);
 }
 
 async function removeLLMModel(id) {
   const config = window._llmConfig || { models: [], activeModelId: 'auto' };
+  const target = (config.models || []).find(m => m.id === id);
+  if (target && !target.canManage) {
+    showLLMStatus(tr('You can only remove models you created'), 'error');
+    return;
+  }
   const models = (config.models || []).filter(m => m.id !== id);
   let active = config.activeModelId || 'auto';
   if (active !== 'auto' && !models.some(m => m.id === active)) active = 'auto';
@@ -2082,6 +2413,73 @@ function showLLMStatus(html, type) {
   statusEl.innerHTML = '<p style="color:' + color + ';margin-top:12px;font-size:14px">' + html + '</p>';
 }
 
+/** Shared renderer for the optional AI insight attached to API responses. */
+function aiInsightHtml(payload) {
+  const insight = payload && payload.aiInsight;
+  const ai = (payload && payload.ai) || {};
+  if (!insight) {
+    return ai.enabled === false
+      ? `<div class="alert alert-warning" style="font-size:12px;margin-top:10px">${escapeHtml(tr('AI insight unavailable:'))} ${escapeHtml(ai.reason || tr('unknown error'))}</div>`
+      : '';
+  }
+  const list = items => (items || []).map(x => `<li>${escapeHtml(x)}</li>`).join('');
+  return `
+    <div class="card" style="margin-top:14px;border-color:var(--accent)">
+      <div class="card-header"><div class="card-title">✨ ${escapeHtml(tr('AI Insight'))} <span class="badge badge-active">AI</span>${ai.source === 'ai-cache' ? `<span class="badge" style="margin-left:4px;font-size:11px" title="${escapeHtml(tr('This answer was saved locally the first time and is now served without re-calling the AI.'))}">${escapeHtml(tr('from local cache'))}</span>` : ''}</div></div>
+      <div style="padding:14px">
+        ${insight.headline ? `<p style="margin-top:0;font-weight:600">${escapeHtml(insight.headline)}</p>` : ''}
+        ${(insight.details || []).length ? `<ul style="margin:6px 0;padding-left:18px;font-size:13px">${list(insight.details)}</ul>` : ''}
+        ${(insight.suggestions || []).length ? `<p style="font-size:13px;margin:10px 0 4px"><strong>${escapeHtml(tr('Suggestions'))}:</strong></p><ul style="margin:0 0 6px;padding-left:18px;font-size:13px">${list(insight.suggestions)}</ul>` : ''}
+        ${insight.caveat ? `<p style="font-size:12px;color:var(--muted);margin-bottom:0">${escapeHtml(insight.caveat)}</p>` : ''}
+      </div>
+    </div>`;
+}
+window.aiInsightHtml = aiInsightHtml;
+
+/**
+ * Opt-in AI insight card. AI analysis on Dashboard / Job Search / Tracker is
+ * NOT run on page load — the user explicitly requests it by clicking the
+ * button. This avoids spending AI tokens and blocking first paint.
+ * `endpoint` is an API path relative to /api/ (e.g. 'stats', 'tracker/insights').
+ */
+function aiOptInCard(endpoint) {
+  const slotId = `ai-optin-${endpoint.replace(/[^a-z0-9]/gi, '-')}`;
+  return `
+    <div class="card ai-optin-card" data-slot="${slotId}" style="margin-top:14px;border-color:var(--neutral)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:2px 0">
+        <div style="font-size:13px;color:var(--muted)">${escapeHtml(tr('AI analysis is off by default. Run it only when you need it.'))}</div>
+        <button class="btn btn-secondary btn-sm" onclick="runOptInInsight('${endpoint}', '${slotId}', this)">✨ ${escapeHtml(tr('Analyze with AI'))}</button>
+      </div>
+      <div id="${slotId}" style="display:none"></div>
+    </div>`;
+}
+
+async function runOptInInsight(endpoint, slotId, btn) {
+  const slot = document.getElementById(slotId);
+  if (!slot) return;
+  const originalHtml = btn.innerHTML;
+  let finishedLabel = null;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> ${escapeHtml(tr('Analyzing...'))}`;
+  slot.style.display = 'block';
+  slot.innerHTML = `<div style="font-size:13px;color:var(--muted);padding:10px 0">${escapeHtml(tr('AI is analyzing your data...'))}</div>`;
+  try {
+    const sep = endpoint.includes('?') ? '&' : '?';
+    const lang = (typeof currentUILanguage === 'function') ? currentUILanguage() : 'en';
+    const data = await API.get(`${endpoint}${sep}ai=1&lang=${encodeURIComponent(lang)}`);
+    slot.innerHTML = aiInsightHtml(data);
+    finishedLabel = `🔄 ${escapeHtml(tr('Analyze again'))}`;
+  } catch (e) {
+    slot.innerHTML = `<div class="alert alert-warning" style="font-size:12px;margin:0">${escapeHtml(tr('AI insight unavailable:'))} ${escapeHtml(e.message || tr('unknown error'))}</div>`;
+    finishedLabel = originalHtml;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = finishedLabel || originalHtml;
+  }
+}
+window.aiOptInCard = aiOptInCard;
+window.runOptInInsight = runOptInInsight;
+
 // ============ Salary Lookup ============
 function prettyCategoryKey(key) {
   return String(key || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -2099,9 +2497,10 @@ function salaryValue(value) {
 }
 
 async function renderSalary() {
-  const data = await API.get('salary/all');
+  const [data, profile] = await Promise.all([API.get('salary/all'), API.get('profile')]);
   const companies = data.companies || [];
   const meta = data.metadata || {};
+  const salaryLookup = profile.salaryLookup || {};
   const description = meta.baseline_description ? (window.I18N ? window.I18N.L(meta.baseline_description) : meta.baseline_description) : '';
 
   document.getElementById('page-content').innerHTML = `
@@ -2113,8 +2512,10 @@ async function renderSalary() {
     <div class="card">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Salary Lookup'))}</div></div>
       <div style="padding:16px">
-        <div class="form-group"><label>${escapeHtml(tr('Company'))}</label><input class="form-input" id="salary-company" placeholder="${escapeHtml(tr('Enter a company or role'))}"></div>
-        <div class="form-group"><label>${escapeHtml(tr('City'))}</label><input class="form-input" id="salary-city" placeholder="${escapeHtml(tr('City'))}"></div>
+        <div class="form-group"><label>${escapeHtml(tr('Company or role'))}</label><input class="form-input" id="salary-company" placeholder="${escapeHtml(tr('e.g. Software Engineer, Marketing Manager, Thailand'))}" value="${escapeHtml(salaryLookup.company || '')}"></div>
+        <div class="form-group"><label>${escapeHtml(tr('Country / City'))}</label><input class="form-input" id="salary-city" placeholder="${escapeHtml(tr('e.g. Thailand, Malaysia, Bangkok (blank = all countries)'))}" value="${escapeHtml(salaryLookup.city || '')}"></div>
+        <p style="font-size:12px;color:var(--muted);margin:-4px 0 12px">${escapeHtml(tr('Search by role, country or city. Leave the country/city blank to search all configured countries; enter a country or city to limit results to that location. Examples:'))} <strong>Software Engineer</strong>, <strong>Marketing Manager</strong>, <strong>Thailand</strong> ${escapeHtml(tr('or'))} <strong>Bangkok</strong>.</p>
+        ${salaryLookup.currency ? `<p style="font-size:12px;color:var(--muted);margin-top:-8px">${escapeHtml(tr('Detected currency:'))} ${escapeHtml(salaryLookup.currency)}</p>` : ''}
         <div style="display:flex;gap:8px">
           <button class="btn btn-primary" onclick="lookupSalary()">${escapeHtml(tr('Look Up'))}</button>
           <button class="btn btn-secondary" onclick="renderSalary()">${escapeHtml(tr('List All'))}</button>
@@ -2123,6 +2524,7 @@ async function renderSalary() {
     </div>
 
     <div id="salary-results" style="margin-top:16px"></div>
+    ${aiInsightHtml(data)}
 
     <div class="card" style="margin-top:16px">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Salary Data'))} (${companies.length})</div></div>
@@ -2140,7 +2542,7 @@ async function lookupSalary() {
   const city = (document.getElementById('salary-city')?.value || '').trim();
   const target = document.getElementById('salary-results');
   if (!target) return;
-  if (!company) { target.innerHTML = `<div class="alert alert-warning">${escapeHtml(tr('Enter a company or role'))}</div>`; return; }
+  if (!company) { target.innerHTML = `<div class="alert alert-warning">${escapeHtml(tr('Enter a role, country or city'))}</div>`; return; }
   target.innerHTML = `<div class="alert alert-info">${escapeHtml(tr('Loading...'))}</div>`;
   try {
     const result = await API.get(`salary?company=${encodeURIComponent(company)}&city=${encodeURIComponent(city)}`);
@@ -2149,9 +2551,14 @@ async function lookupSalary() {
       <div class="card">
         <div class="card-header"><div class="card-title">${escapeHtml(tr('Results'))} (${results.length})</div></div>
         <div class="table-container"><table><thead><tr><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('City'))}</th><th>${escapeHtml(tr('Salary Data'))}</th></tr></thead><tbody>
-          ${results.length ? results.map(c => `<tr><td><strong>${escapeHtml(c.company || '-')}</strong>${c.matchScore ? ` <span class="badge badge-active">${escapeHtml(String(c.matchScore))}</span>` : ''}</td><td>${escapeHtml(c.city || '-')}</td><td>${Object.entries(c.categories || {}).map(([k, v]) => `<div><span class="tag">${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${salaryValue(v)}</div>`).join('') || '-'}</td></tr>`).join('') : `<tr><td colspan="3">${escapeHtml(tr('No results'))}</td></tr>`}
+          ${results.length ? results.map(c => {
+            const matched = new Set(c.matchedCategories || []);
+            const cats = Object.entries(c.categories || {}).map(([k, v]) => `<div style="margin-bottom:3px"><span class="tag"${matched.has(k) ? ' style="outline:2px solid var(--success)"' : ''}>${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${salaryValue(v)}${matched.has(k) ? ` <span class="badge badge-active">${escapeHtml(tr('matched'))}</span>` : ''}</div>`).join('') || '-';
+            return `<tr><td><strong>${escapeHtml(c.company || '-')}</strong>${c.matchScore ? ` <span class="badge badge-active">${escapeHtml(String(c.matchScore))}</span>` : ''}${c.matchType ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(tr('Matched by'))}: ${escapeHtml(c.matchType)}</div>` : ''}</td><td>${escapeHtml(c.city || '-')}</td><td>${cats}</td></tr>`;
+          }).join('') : `<tr><td colspan="3">${escapeHtml(tr('No results'))}. ${escapeHtml(tr('Try a role such as Software Engineer, a country such as Thailand, or a city such as Bangkok.'))}</td></tr>`}
         </tbody></table></div>
-      </div>`;
+      </div>
+      ${aiInsightHtml(result)}`;
   } catch (err) {
     target.innerHTML = `<div class="alert alert-danger">${escapeHtml(String(err && err.message ? err.message : err))}</div>`;
   }
@@ -2213,6 +2620,19 @@ async function renderProfile() {
     <h1 class="page-title">${escapeHtml(tr('Profile'))}</h1>
     <p class="page-subtitle">${escapeHtml(id.name || tr('Profile'))}</p>
 
+    ${window._enhanceResult ? `
+    <div class="card" style="margin-bottom:16px;border-color:var(--accent)">
+      <div class="card-header"><div class="card-title">✨ ${escapeHtml(tr('AI Enhancement Ready for Review'))}</div></div>
+      <div style="padding:16px">
+        <p style="margin-top:0;color:var(--muted);font-size:13px">${escapeHtml(tr('Your original CV is unchanged. Compare existing details with AI suggestions, then apply or discard.'))}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="showEnhanceComparisonModal()">${escapeHtml(tr('Compare Changes'))}</button>
+          <button class="btn btn-secondary" onclick="applyEnhanceSuggestions()">${escapeHtml(tr('Apply All'))}</button>
+          <button class="btn btn-danger" onclick="keepMyOriginal()">${escapeHtml(tr('Discard'))}</button>
+        </div>
+      </div>
+    </div>` : ''}
+
     <div class="card" style="margin-bottom:16px">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Profile Photo'))}</div></div>
       <div style="padding:16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
@@ -2251,6 +2671,7 @@ async function renderProfile() {
       <div style="padding:16px">
         <div class="grid grid-2">
           <div class="form-group"><label>${escapeHtml(tr('Name'))}</label><input class="form-input" id="profile-name" value="${escapeHtml(id.name || '')}"></div>
+          <div class="form-group"><label>${escapeHtml(tr('Age'))}</label><input class="form-input" id="profile-age" type="number" min="1" max="120" value="${escapeHtml(id.age || '')}" placeholder="${escapeHtml(tr('e.g. 35'))}"></div>
           <div class="form-group"><label>${escapeHtml(tr('Email'))}</label><input class="form-input" id="profile-email" value="${escapeHtml(id.email || '')}"></div>
           <div class="form-group"><label>${escapeHtml(tr('Phone'))}</label><input class="form-input" id="profile-phone" value="${escapeHtml(id.phone || '')}"></div>
           <div class="form-group"><label>${escapeHtml(tr('Location'))}</label><input class="form-input" id="profile-location" value="${escapeHtml(id.location || '')}"></div>
@@ -2298,6 +2719,7 @@ async function renderProfile() {
 
     <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary" onclick="saveProfileFromForm()">${escapeHtml(tr('Save Profile'))}</button>
+      <button class="btn btn-secondary" id="enhance-profile-btn" onclick="enhanceProfileWithAI()">✨ ${escapeHtml(tr('Enhance with AI'))}</button>
       <button class="btn btn-secondary" onclick="downloadProfilePdf()">⬇ ${escapeHtml(tr('Download CV PDF'))}</button>
     </div>`;
 }
@@ -2315,6 +2737,13 @@ function resumeReviewHtml(profile) {
   const langBadge = lang
     ? `<span class="badge badge-active">${escapeHtml(tr('Detected language:'))} ${escapeHtml(lang.label)}${lang.code === 'zh' ? ' (中文)' : ''}</span>`
     : '';
+  const salaryLookup = profile.salaryLookup || {};
+  const suggested = profile.suggestedSearchQueries || {};
+  const priorityCount = Array.isArray(suggested.priorities) ? suggested.priorities.length : 0;
+  const derivedSummary = [
+    salaryLookup.company ? `${escapeHtml(tr('Salary filter:'))} ${escapeHtml(salaryLookup.company)}${salaryLookup.city ? ' · ' + escapeHtml(salaryLookup.city) : ''}${salaryLookup.currency ? ' (' + escapeHtml(salaryLookup.currency) + ')' : ''}` : '',
+    priorityCount ? `${escapeHtml(tr('Search filters:'))} ${priorityCount} ${escapeHtml(tr('priorities'))}` : '',
+  ].filter(Boolean).join('<br>');
   return `
     <div class="alert alert-success">
       <strong>${escapeHtml(tr('Resume read successfully'))}</strong> ${sourceBadge} ${langBadge}<br>
@@ -2326,10 +2755,24 @@ function resumeReviewHtml(profile) {
       ${escapeHtml(tr('Education'))}: ${edu} &middot;
       ${escapeHtml(tr('Skills'))}: ${skills}
     </div>
+    ${derivedSummary ? `<div class="alert alert-info" style="margin-top:8px">${derivedSummary}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" onclick="applyUploadedProfile('replace')">${escapeHtml(tr('Replace Profile With Resume'))}</button>
       <button class="btn btn-secondary btn-sm" onclick="applyUploadedProfile('merge')">${escapeHtml(tr('Merge Into Profile'))}</button>
+      ${priorityCount ? `<button class="btn btn-secondary btn-sm" onclick="applySuggestedFilters()">${escapeHtml(tr('Apply Suggested Filters'))}</button>` : ''}
     </div>`;
+}
+
+async function applySuggestedFilters() {
+  const parsed = window._uploadedProfile;
+  if (!parsed || !parsed.suggestedSearchQueries) return;
+  try {
+    const result = await API.put('search-queries', parsed.suggestedSearchQueries);
+    if (!result.ok) throw new Error(result.error || 'Save failed');
+    tAlert(tr('Search filters applied'));
+  } catch (err) {
+    tAlert('Filter save failed: ' + (err && err.message ? err.message : err));
+  }
 }
 
 async function downloadProfilePdf() {
@@ -2463,6 +2906,25 @@ function mergeList(base, incoming) {
   return out;
 }
 
+function mergeQuerySuggestions(suggested, current) {
+  const priorities = Array.isArray(current?.priorities) ? current.priorities.slice() : [];
+  const names = new Set(priorities.map(p => String(p.name || '').toLowerCase()));
+  (suggested?.priorities || []).forEach(priority => {
+    const name = String(priority.name || '').toLowerCase();
+    if (name && !names.has(name)) {
+      priorities.push(priority);
+      names.add(name);
+    }
+  });
+  const currentAreas = Array.isArray(current?.locationFilter?.areas) ? current.locationFilter.areas : [];
+  const newAreas = Array.isArray(suggested?.locationFilter?.areas) ? suggested.locationFilter.areas : [];
+  const areas = [...new Set([...currentAreas, ...newAreas].map(String).filter(Boolean))];
+  return {
+    priorities,
+    locationFilter: { ...(current?.locationFilter || {}), areas },
+  };
+}
+
 async function applyUploadedProfile(mode) {
   const parsed = window._uploadedProfile;
   if (!parsed) return;
@@ -2470,6 +2932,11 @@ async function applyUploadedProfile(mode) {
   try {
     const result = await API.put('profile', next);
     if (!result.ok) throw new Error(result.error || 'Save failed');
+    if (parsed.suggestedSearchQueries) {
+      const current = await API.get('search-queries').catch(() => ({}));
+      const merged = mergeQuerySuggestions(parsed.suggestedSearchQueries, current);
+      await API.put('search-queries', merged);
+    }
     tAlert('Profile saved');
     profileData = next;
     renderProfile();
@@ -2500,12 +2967,12 @@ function formFieldValue(elementId) {
   return el ? el.value.trim() : '';
 }
 
-async function saveProfileFromForm() {
-  if (!profileData) return;
+function collectProfileForm() {
+  if (!profileData) return null;
   const updated = JSON.parse(JSON.stringify(profileData));
   updated.identity = updated.identity || {};
   const identityMap = {
-    name: 'profile-name', email: 'profile-email', phone: 'profile-phone',
+    name: 'profile-name', age: 'profile-age', email: 'profile-email', phone: 'profile-phone',
     location: 'profile-location', linkedin: 'profile-linkedin', github: 'profile-github',
     cvLanguage: 'profile-cv-language', status: 'profile-status',
   };
@@ -2543,7 +3010,12 @@ async function saveProfileFromForm() {
 
   updated.careerGoals = updated.careerGoals || {};
   updated.careerGoals.targetRoles = split(formFieldValue('profile-target-roles'));
+  return updated;
+}
 
+async function saveProfileFromForm() {
+  const updated = collectProfileForm();
+  if (!updated) return;
   try {
     const result = await API.put('profile', updated);
     if (result.ok) {
@@ -2555,6 +3027,370 @@ async function saveProfileFromForm() {
     }
   } catch (err) {
     tAlert('Save failed: ' + (err && err.message ? err.message : err));
+  }
+}
+
+function profileFieldLabel(key) {
+  const labels = {
+    summary: 'Summary', headline: 'Headline', name: 'Name', email: 'Email', phone: 'Phone',
+    location: 'Location', website: 'Website', linkedin: 'LinkedIn', github: 'GitHub',
+    primary: 'Primary skills', secondary: 'Secondary skills', domain: 'Domain skills',
+    software: 'Software skills', targetRoles: 'Target roles', targetSectors: 'Target sectors',
+    bullets: 'Bullets', title: 'Job title', company: 'Company', start: 'Start', end: 'End',
+    degree: 'Degree', institution: 'Institution', topics: 'Topics',
+  };
+  return labels[key] || String(key || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+const ENHANCE_SCALAR_SECTIONS = ['identity', 'skills', 'careerGoals'];
+const ENHANCE_LIST_SECTIONS = ['experience', 'education'];
+const ENHANCE_LIST_ITEM_LABELS = { experience: 'Experience', education: 'Education' };
+
+function enhanceText(value) {
+  if (Array.isArray(value)) return value.map(v => String(v == null ? '' : v)).join(', ');
+  return value == null ? '' : String(value);
+}
+
+/**
+ * Field-level comparison of the current CV and the AI-enhanced version.
+ * Values are kept raw (no coercion) so accepting a change can write back the exact type.
+ */
+function diffProfileDetails(original, enhanced) {
+  const o = original || {};
+  const e = enhanced || {};
+  const out = [];
+  const add = (field, before, after, path) => {
+    const b = enhanceText(before);
+    const a = enhanceText(after);
+    if (!a.trim() || b.trim() === a.trim()) return;
+    out.push({ field, before: b, after: a, beforeRaw: before, afterRaw: after, path });
+  };
+  ENHANCE_SCALAR_SECTIONS.forEach(section => {
+    const keys = [...new Set([...Object.keys(o[section] || {}), ...Object.keys(e[section] || {})])];
+    keys.forEach(k => add(`${profileFieldLabel(section)} — ${profileFieldLabel(k)}`, o[section]?.[k], e[section]?.[k], [section, k]));
+  });
+  ENHANCE_LIST_SECTIONS.forEach(section => {
+    const count = Math.max((Array.isArray(o[section]) ? o[section] : []).length, (Array.isArray(e[section]) ? e[section] : []).length);
+    for (let i = 0; i < count; i++) {
+      const keys = [...new Set([...Object.keys(o[section]?.[i] || {}), ...Object.keys(e[section]?.[i] || {})])];
+      keys.forEach(k => add(`${profileFieldLabel(section)} ${i + 1} — ${profileFieldLabel(k)}`, o[section]?.[i]?.[k], e[section]?.[i]?.[k], [section, i, k]));
+    }
+  });
+  (Array.isArray(e.languages) ? e.languages : []).forEach((lang, i) => {
+    const before = o.languages?.[i] || {};
+    if (String(before.language || '') !== String(lang?.language || '')) {
+      add(`${profileFieldLabel('languages')} ${i + 1} — Language`, before.language, lang?.language, ['languages', i, 'language']);
+    }
+    if (String(before.level || '') !== String(lang?.level || '')) {
+      add(`${profileFieldLabel('languages')} ${i + 1} — Level`, before.level, lang?.level, ['languages', i, 'level']);
+    }
+  });
+  return out;
+}
+
+/** True when the section key holds a per-item list (experience, education...). */
+function isEnhanceListSection(path) {
+  return ENHANCE_LIST_SECTIONS.includes(path[0]) && path.length > 1;
+}
+
+function enhanceSectionKey(path) {
+  if (isEnhanceListSection(path)) return `${path[0]}:${path[1]}`;
+  return `${path[0]}:${path.length > 1 ? path[1] : '*'}`;
+}
+
+function enhanceSectionLabel(path) {
+  if (isEnhanceListSection(path)) {
+    const item = window._enhanceResult?.enhanced?.[path[0]]?.[path[1]] || {};
+    const name = item.title || item.company || item.degree || item.institution || '';
+    return `${tr(ENHANCE_LIST_ITEM_LABELS[path[0]] || path[0])} ${Number(path[1]) + 1}${name ? ' · ' + name : ''}`;
+  }
+  if (path[0] === 'identity') return tr('Personal Info');
+  if (path[0] === 'skills') return tr('Skills');
+  if (path[0] === 'careerGoals') return tr('Career Goals');
+  if (path[0] === 'languages') return tr('Languages');
+  return profileFieldLabel(path[0]);
+}
+
+/** Short label of a changed field, used inside a comparison row. */
+function enhanceFieldLabel(path) {
+  return profileFieldLabel(path[path.length - 1]);
+}
+
+function ensureEnhanceDecisions() {
+  const pending = window._enhanceResult;
+  if (!pending) return [];
+  if (!pending.diffs) pending.diffs = diffProfileDetails(pending.original, pending.enhanced);
+  if (!pending.decisions) pending.decisions = pending.diffs.map(() => true);
+  if (pending.decisions.length !== pending.diffs.length) {
+    pending.decisions = pending.diffs.map((_, i) => pending.decisions[i] !== false);
+  }
+  return pending.diffs;
+}
+
+function enhanceWhyFor(diff) {
+  const list = window._enhanceResult?.changes || [];
+  const target = String(diff.after || '').trim();
+  const exact = list.find(c => String(c.after || '').trim() === target);
+  if (exact?.why) return exact.why;
+  const loose = list.find(c => {
+    const after = String(c.after || '').trim();
+    return after && (target.includes(after) || after.includes(target.slice(0, 40)));
+  });
+  return loose?.why || '';
+}
+
+function enhanceDiffCounts(diffs) {
+  const decisions = window._enhanceResult?.decisions || [];
+  const accepted = diffs.filter((_, i) => decisions[i]).length;
+  return { accepted, rejected: diffs.length - accepted, total: diffs.length };
+}
+
+function enhanceRowHtml(diff, index) {
+  const pending = window._enhanceResult;
+  const accepted = !!pending?.decisions?.[index];
+  const label = enhanceFieldLabel(diff.path);
+  const why = enhanceWhyFor(diff);
+  const beforeText = diff.before.trim() ? diff.before : `(${tr('Empty')})`;
+  return `
+    <div class="cmp-row ${accepted ? 'is-accepted' : 'is-rejected'}" data-cmp-row="${index}">
+      <div class="cmp-row-head">
+        <div class="cmp-row-field">${escapeHtml(label)}</div>
+        <div class="cmp-row-actions">
+          <button class="cmp-toggle ${accepted ? 'on' : ''}" onclick="toggleEnhanceDecision(${index})" aria-pressed="${accepted}">
+            ${accepted ? '✓ ' + escapeHtml(tr('Use enhanced')) : escapeHtml(tr('Keep current'))}
+          </button>
+        </div>
+      </div>
+      <div class="cmp-sides">
+        <div class="cmp-side cmp-side--current">
+          <div class="cmp-side-tag">${escapeHtml(tr('Current CV'))}</div>
+          <div class="cmp-side-text">${escapeHtml(beforeText)}</div>
+        </div>
+        <div class="cmp-side cmp-side--enhanced" onclick="toggleEnhanceDecision(${index})" title="${escapeHtml(tr('Click to toggle this suggestion'))}">
+          <div class="cmp-side-tag">${escapeHtml(tr('Enhanced CV'))} <span class="cmp-chip">${escapeHtml(tr('AI suggestion'))}</span></div>
+          <div class="cmp-side-text">${escapeHtml(diff.after)}</div>
+          ${why ? `<div class="cmp-why">${escapeHtml(tr('Why'))}: ${escapeHtml(why)}</div>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+
+function enhanceBlockHtml(block) {
+  const diffs = ensureEnhanceDecisions();
+  const rows = block.diffs.map(d => enhanceRowHtml(d, d.index)).join('');
+  const accepted = block.diffs.filter(d => window._enhanceResult.decisions[d.index]).length;
+  return `
+    <details class="cmp-block" open>
+      <summary>
+        <span class="cmp-block-title">${escapeHtml(block.label)}</span>
+        <span class="cmp-block-meta">${accepted}/${block.diffs.length} ${escapeHtml(tr('accepted'))}</span>
+      </summary>
+      ${rows}
+    </details>`;
+}
+
+function enhanceComparisonBodyHtml() {
+  const pending = window._enhanceResult;
+  const diffs = ensureEnhanceDecisions();
+  const { accepted, rejected, total } = enhanceDiffCounts(diffs);
+  if (!diffs.length) {
+    return `<div class="alert alert-warning">${escapeHtml(tr('No changes detected.'))}</div>`;
+  }
+  const blocks = [];
+  const byKey = new Map();
+  diffs.forEach((d, index) => {
+    const key = enhanceSectionKey(d.path);
+    if (!byKey.has(key)) {
+      const block = { key, label: enhanceSectionLabel(d.path), diffs: [] };
+      byKey.set(key, block);
+      blocks.push(block);
+    }
+    byKey.get(key).diffs.push({ ...d, index });
+  });
+  return `
+    <div class="cmp-summary">
+      <span class="cmp-pill cmp-pill--new">${accepted} ${escapeHtml(tr('to apply'))}</span>
+      <span class="cmp-pill cmp-pill--old">${rejected} ${escapeHtml(tr('kept as current'))}</span>
+      <span class="cmp-pill">${total} ${escapeHtml(tr('field(s) changed'))}</span>
+    </div>
+    <div class="cmp-columns-head">
+      <div class="cmp-columns-head-item cmp-columns-head-item--current">${escapeHtml(tr('Current CV'))}<span>${escapeHtml(tr('saved / unchanged'))}</span></div>
+      <div class="cmp-columns-head-item cmp-columns-head-item--enhanced">${escapeHtml(tr('Enhanced CV'))}<span>${escapeHtml(tr('AI suggestion'))}</span></div>
+    </div>
+    <div class="cmp-legend">
+      <span class="cmp-legend-item"><span class="cmp-swatch cmp-swatch--current"></span>${escapeHtml(tr('Current CV (saved / unchanged)'))}</span>
+      <span class="cmp-legend-item"><span class="cmp-swatch cmp-swatch--enhanced"></span>${escapeHtml(tr('Enhanced CV (AI suggestion)'))}</span>
+      <span class="cmp-legend-hint">${escapeHtml(tr('Click a suggestion to accept or reject it. Nothing is saved until you apply.'))}</span>
+    </div>
+    ${blocks.map(enhanceBlockHtml).join('')}`;
+}
+
+function refreshEnhanceComparison() {
+  const body = document.getElementById('enhance-compare-body');
+  if (body && window._enhanceResult) body.innerHTML = enhanceComparisonBodyHtml();
+  const footer = document.getElementById('enhance-compare-actions');
+  if (footer && window._enhanceResult) {
+    const { accepted } = enhanceDiffCounts(ensureEnhanceDecisions());
+    footer.innerHTML = `
+      <button class="btn btn-primary" onclick="applyEnhanceSuggestions()" ${accepted ? '' : 'disabled'}>
+        ${escapeHtml(accepted === ensureEnhanceDecisions().length ? tr('Apply All Changes') : `${tr('Apply')} ${accepted} ${tr('selected change(s)')}`)}
+      </button>
+      <button class="btn btn-secondary" onclick="acceptAllEnhanceChanges()">${escapeHtml(tr('Accept All'))}</button>
+      <button class="btn btn-secondary" onclick="rejectAllEnhanceChanges()">${escapeHtml(tr('Reject All'))}</button>
+      <button class="btn btn-secondary" onclick="keepMyOriginal()">${escapeHtml(tr('Keep My Original'))}</button>
+      <button class="btn btn-secondary" onclick="closeEnhanceComparison()">${escapeHtml(tr('Review Later'))}</button>`;
+  }
+}
+
+function toggleEnhanceDecision(index) {
+  const pending = window._enhanceResult;
+  if (!pending?.decisions || pending.decisions[index] === undefined) return;
+  pending.decisions[index] = !pending.decisions[index];
+  refreshEnhanceComparison();
+}
+
+function acceptAllEnhanceChanges() {
+  const pending = window._enhanceResult;
+  if (!pending) return;
+  ensureEnhanceDecisions();
+  pending.decisions = pending.decisions.map(() => true);
+  refreshEnhanceComparison();
+}
+
+function rejectAllEnhanceChanges() {
+  const pending = window._enhanceResult;
+  if (!pending) return;
+  ensureEnhanceDecisions();
+  pending.decisions = pending.decisions.map(() => false);
+  refreshEnhanceComparison();
+}
+
+function showEnhanceComparisonModal() {
+  const pending = window._enhanceResult;
+  if (!pending) return;
+  document.getElementById('enhance-compare-modal')?.remove();
+  ensureEnhanceDecisions();
+
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.id = 'enhance-compare-modal';
+  modal.innerHTML = `
+    <div class="modal cmp-modal">
+      <div class="modal-header sticky">
+        <div>
+          <div class="modal-title">${escapeHtml(tr('CV Enhancement — Compare Current vs Enhanced'))}</div>
+          <div class="cmp-modal-sub">${escapeHtml(tr('Current CV on the left, enhanced version on the right.'))}</div>
+        </div>
+        <button class="modal-close" onclick="closeEnhanceComparison()">&times;</button>
+      </div>
+      <div class="cmp-modal-meta">
+        <span class="badge ${pending.source === 'ai' ? 'badge-active' : 'badge-draft'}">${escapeHtml(pending.source === 'ai' ? tr('AI Suggested') : tr('Local Improvement'))}</span>
+        ${pending.warning ? `<span class="cmp-warning">${escapeHtml(pending.warning)}</span>` : ''}
+      </div>
+      <div id="enhance-compare-body" class="cmp-body">${enhanceComparisonBodyHtml()}</div>
+      <div class="cmp-footer" id="enhance-compare-actions"></div>
+    </div>`;
+  document.body.appendChild(modal);
+  refreshEnhanceComparison();
+}
+
+function closeEnhanceComparison() {
+  document.getElementById('enhance-compare-modal')?.remove();
+}
+
+/** Build the profile to save: current CV values with only the accepted suggestions applied. */
+function buildAcceptedEnhanceProfile() {
+  const pending = window._enhanceResult;
+  if (!pending) return null;
+  const diffs = ensureEnhanceDecisions();
+  const out = JSON.parse(JSON.stringify(pending.original || {}));
+  diffs.forEach((diff, i) => {
+    if (!pending.decisions[i]) return;
+    const path = diff.path;
+    if (isEnhanceListSection(path)) {
+      const [section, itemIndex, key] = path;
+      out[section] = Array.isArray(out[section]) ? out[section] : [];
+      out[section][itemIndex] = out[section][itemIndex] || {};
+      out[section][itemIndex][key] = Array.isArray(diff.afterRaw) ? diff.afterRaw.slice() : diff.afterRaw;
+      return;
+    }
+    out[path[0]] = out[path[0]] || {};
+    out[path[0]][path[1]] = Array.isArray(diff.afterRaw) ? diff.afterRaw.slice() : diff.afterRaw;
+  });
+  return out;
+}
+
+async function applyEnhanceSuggestions() {
+  const pending = window._enhanceResult;
+  if (!pending) return;
+  const { accepted } = enhanceDiffCounts(ensureEnhanceDecisions());
+  if (!accepted) { tAlert(tr('No changes selected. Choose at least one suggestion or keep your original CV.')); return; }
+  const next = buildAcceptedEnhanceProfile();
+  try {
+    const result = await API.put('profile', next);
+    if (!result.ok) throw new Error(result.error || 'Save failed');
+    profileData = next;
+    window._enhanceResult = null;
+    closeEnhanceComparison();
+    tAlert(`${tr('Applied')} ${accepted} ${tr('change(s) to your CV')}`);
+    renderProfile();
+  } catch (err) {
+    tAlert(tr('Apply failed:') + ' ' + (err?.data?.error || err.message || err));
+  }
+}
+
+function keepMyOriginal() {
+  window._enhanceResult = null;
+  closeEnhanceComparison();
+  tAlert(tr('Original CV kept'));
+  renderProfile();
+}
+
+function discardEnhanceSuggestions() {
+  keepMyOriginal();
+}
+
+window.showEnhanceComparisonModal = showEnhanceComparisonModal;
+window.closeEnhanceComparison = closeEnhanceComparison;
+window.applyEnhanceSuggestions = applyEnhanceSuggestions;
+window.keepMyOriginal = keepMyOriginal;
+window.toggleEnhanceDecision = toggleEnhanceDecision;
+window.acceptAllEnhanceChanges = acceptAllEnhanceChanges;
+window.rejectAllEnhanceChanges = rejectAllEnhanceChanges;
+window.discardEnhanceSuggestions = keepMyOriginal;
+
+async function enhanceProfileWithAI() {
+  const original = collectProfileForm();
+  if (!original) return;
+  const button = document.getElementById('enhance-profile-btn');
+  if (button) {
+    button.disabled = true;
+    button.textContent = tr('Enhancing CV...');
+  }
+  try {
+    const result = await API.post('profile/enhance', { profile: original, language: currentUILanguage() });
+    if (!result.ok) throw new Error(result.error || 'Enhance failed');
+    // Keep unsaved form edits in memory, but do not write to the server yet.
+    profileData = original;
+    // Do not overwrite the saved CV yet: keep both versions for comparison.
+    window._enhanceResult = {
+      original,
+      enhanced: result.profile,
+      changes: result.changes || [],
+      source: result.source,
+      warning: result.warning || '',
+    };
+    const count = diffProfileDetails(original, result.profile).length;
+    tAlert(`${tr('CV enhanced')} — ${count} ${tr('suggestion(s)')}. ${tr('Review the comparison below.')}`);
+    renderProfile();
+  } catch (err) {
+    const message = err?.data?.error || (err && err.message ? err.message : err);
+    tAlert(tr('Enhance failed:') + ' ' + message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = tr('Enhance with AI');
+    }
   }
 }
 
@@ -2573,6 +3409,7 @@ async function renderQueries() {
     priorities: Array.isArray(q.priorities) ? q.priorities : [],
     locationFilter: q.locationFilter || {},
   };
+  window._queriesAI = q;
   editingPriorityId = null;
   editingLocation = null;
   drawQueries();
@@ -2669,6 +3506,7 @@ function drawQueries() {
   target.innerHTML = `
     <h1 class="page-title">${escapeHtml(tr('Search Queries'))}</h1>
     <p class="page-subtitle">${escapeHtml(tr('Configure job search priorities'))}</p>
+    ${aiInsightHtml(window._queriesAI)}
     <div class="card">
       <div class="card-header">
         <div class="card-title">${escapeHtml(tr('Priorities'))} (${priorities.length})</div>
@@ -2848,6 +3686,140 @@ async function renderRepo(relPath = '') {
 }
 
 // ============ HTML Report ============
+// ============ Ad Video ============
+// Automatically analyze the app and produce a 16:9 product explainer video.
+let adVideoPollTimer = null;
+let adVideoScript = null;
+
+async function renderAdVideo() {
+  const content = document.getElementById('page-content');
+  content.innerHTML = `
+    <h1 class="page-title">${escapeHtml(tr('Ad Video'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('Automatically analyze this app and generate a product demo advertising video (16:9, narrated, subtitled).'))}</p>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('How it works'))}</div></div>
+      <div style="padding:16px">
+        <ol style="margin:0 0 4px 20px;line-height:1.9;color:var(--muted)">
+          <li>${escapeHtml(tr('Reads the app features and your profile to write a script'))}</li>
+          <li>${escapeHtml(tr('Captures real UI screens inside the running app'))}</li>
+          <li>${escapeHtml(tr('Adds AI voiceover + subtitles and renders an MP4'))}</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Generate video'))}</div></div>
+      <div style="padding:16px">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label>${escapeHtml(tr('Narration language'))}</label>
+            <select id="ad-video-lang" class="form-select">
+              <option value="cn">中文（普通话）</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="ad-video-gen-btn" onclick="startAdVideo()">${escapeHtml(tr('Generate Ad Video'))}</button>
+          <button class="btn btn-secondary" onclick="previewAdVideoScript()">${escapeHtml(tr('Preview Script'))}</button>
+        </div>
+        <div id="ad-video-script" style="margin-bottom:12px"></div>
+        <div id="ad-video-progress" style="display:none;margin-top:8px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px">
+            <span id="ad-video-stage">${escapeHtml(tr('Starting...'))}</span>
+            <span id="ad-video-pct">0%</span>
+          </div>
+          <div style="background:var(--stroke);border-radius:6px;height:10px;overflow:hidden">
+            <div id="ad-video-bar" style="height:100%;width:0%;background:var(--accent-3);transition:width .3s"></div>
+          </div>
+          <div id="ad-video-detail" style="font-size:11px;color:var(--muted);margin-top:6px"></div>
+        </div>
+        <div id="ad-video-result" style="margin-top:14px"></div>
+      </div>
+    </div>`;
+}
+
+async function previewAdVideoScript() {
+  const box = document.getElementById('ad-video-script');
+  if (!box) return;
+  box.innerHTML = `<div class="alert alert-info">${escapeHtml(tr('Analyzing app features...'))}</div>`;
+  try {
+    const data = await API.get('ad-video/script');
+    adVideoScript = data;
+    const langs = currentUILanguage();
+    box.innerHTML = `
+      <div style="background:var(--surface-2);border:1px solid var(--stroke);border-radius:8px;padding:14px">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
+          ${escapeHtml(tr('Detected features'))}: ${data.features.length} ·
+          ${escapeHtml(tr('Target roles'))}: ${escapeHtml(data.targetRoles || '-')}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${data.scenes.map((s, i) => `<span class="badge" style="font-size:11px">${i + 1}. ${escapeHtml(s.title)}</span>`).join('')}
+        </div>
+      </div>`;
+  } catch (err) {
+    box.innerHTML = `<div class="alert alert-danger">${escapeHtml(String(err && err.message ? err.message : err))}</div>`;
+  }
+}
+
+async function startAdVideo() {
+  const btn = document.getElementById('ad-video-gen-btn');
+  const lang = (document.getElementById('ad-video-lang') || {}).value || 'cn';
+  const progressBox = document.getElementById('ad-video-progress');
+  const resultBox = document.getElementById('ad-video-result');
+  if (!btn || !progressBox || !resultBox) return;
+
+  if (adVideoPollTimer) { clearInterval(adVideoPollTimer); adVideoPollTimer = null; }
+  btn.disabled = true;
+  resultBox.innerHTML = '';
+  progressBox.style.display = 'block';
+  document.getElementById('ad-video-stage').textContent = tr('Starting...');
+  document.getElementById('ad-video-pct').textContent = '0%';
+  document.getElementById('ad-video-bar').style.width = '0%';
+  document.getElementById('ad-video-detail').textContent = '';
+
+  try {
+    const started = await API.post('ad-video/generate', { language: lang });
+    if (!started.jobId) throw new Error(started.error || tr('Failed to start'));
+    const jobId = started.jobId;
+    adVideoPollTimer = setInterval(async () => {
+      try {
+        const s = await API.get(`ad-video/status/${encodeURIComponent(jobId)}`);
+        document.getElementById('ad-video-stage').textContent = s.stage || tr('Processing');
+        document.getElementById('ad-video-pct').textContent = `${s.pct || 0}%`;
+        document.getElementById('ad-video-bar').style.width = `${s.pct || 0}%`;
+        document.getElementById('ad-video-detail').textContent = s.detail || '';
+        if (s.status === 'done') {
+          clearInterval(adVideoPollTimer); adVideoPollTimer = null;
+          btn.disabled = false;
+          progressBox.style.display = 'none';
+          const dur = s.duration ? `${s.duration}s` : '';
+          resultBox.innerHTML = `
+            <div class="card" style="border-color:var(--success)">
+              <div style="padding:16px">
+                <div style="font-weight:600;margin-bottom:10px">${escapeHtml(tr('Your ad video is ready'))} ${dur ? `(${escapeHtml(dur)})` : ''}</div>
+                <video controls style="width:100%;max-width:720px;border-radius:8px;background:#000" src="${escapeHtml(s.downloadUrl)}"></video>
+                <div style="margin-top:12px">
+                  <a class="btn btn-primary" href="${escapeHtml(s.downloadUrl)}" download>${escapeHtml(tr('Download MP4'))}</a>
+                </div>
+              </div>
+            </div>`;
+        } else if (s.status === 'error') {
+          clearInterval(adVideoPollTimer); adVideoPollTimer = null;
+          btn.disabled = false;
+          progressBox.style.display = 'none';
+          resultBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(s.detail || tr('Video generation failed'))}</div>`;
+        }
+      } catch (e) {
+        // transient poll error; keep trying
+      }
+    }, 1500);
+  } catch (err) {
+    btn.disabled = false;
+    progressBox.style.display = 'none';
+    resultBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(String(err && err.message ? err.message : err))}</div>`;
+  }
+}
+
 async function renderReport() {
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">${escapeHtml(tr('HTML Report'))}</h1>
@@ -2918,6 +3890,9 @@ function toggleAuthMode() {
   authMode = authMode === 'login' ? 'register' : 'login';
   const error = document.getElementById('auth-error');
   if (error) error.style.display = 'none';
+  if (window.FormValidation) {
+    FormValidation.clearErrors(document.getElementById('auth-form'), document.getElementById('authErrorSummary'));
+  }
   renderAuthMode();
 }
 
@@ -2941,6 +3916,7 @@ function hideAuthScreen() {
 function applyAuth(data) {
   currentUser = data.user || null;
   entitlements = data.entitlements || null;
+  sessionRemembered = !!data.remember;
   renderAccountPanel();
   applyAccessRules();
   if (currentUser) startIdleWatchdog();
@@ -2961,9 +3937,25 @@ async function submitAuth(event) {
   if (event) event.preventDefault();
   const error = document.getElementById('auth-error');
   if (error) error.style.display = 'none';
-  const email = (document.getElementById('auth-email')?.value || '').trim();
-  const password = document.getElementById('auth-password')?.value || '';
-  const name = (document.getElementById('auth-name')?.value || '').trim();
+  const form = document.getElementById('auth-form');
+  const summary = document.getElementById('authErrorSummary');
+  if (window.FormValidation) FormValidation.clearErrors(form, summary);
+  const emailInput = document.getElementById('auth-email');
+  const passwordInput = document.getElementById('auth-password');
+  const nameInput = document.getElementById('auth-name');
+  const email = (emailInput?.value || '').trim();
+  const password = passwordInput?.value || '';
+  const name = (nameInput?.value || '').trim();
+  const errors = [];
+  if (window.FormValidation) {
+    if (!FormValidation.EMAIL_RE.test(email)) errors.push({ input: emailInput, message: 'Please enter a valid email address.' });
+    if (password.length < 8) errors.push({ input: passwordInput, message: 'Password must be at least 8 characters.' });
+    if (authMode === 'register' && name.length < 2) errors.push({ input: nameInput, message: 'Please enter your name.' });
+    if (errors.length) {
+      FormValidation.showErrors(form, errors, summary);
+      return;
+    }
+  }
   try {
     const result = await API.post(`auth/${authMode}`, authMode === 'register' ? { email, password, name } : { email, password });
     applyAuth(result);
@@ -2983,6 +3975,7 @@ async function logoutUser() {
   try { await API.post('auth/logout', {}); } catch (e) { /* ignore */ }
   currentUser = null;
   entitlements = null;
+  sessionRemembered = false;
   renderAccountPanel();
   applyAccessRules();
   window.location.assign('/login');

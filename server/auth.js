@@ -12,6 +12,7 @@ const USAGE_FILE = path.join(DATA_DIR, 'usage.json');
 const RESETS_FILE = path.join(DATA_DIR, 'password_resets.json');
 const USER_DATA_ROOT = path.join(DATA_DIR, 'users');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;      // absolute cookie ceiling
+const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;    // "keep me logged in" ceiling
 // sign out after 3 minutes of no activity (overridable for tests via IDLE_SESSION_MS env, in ms)
 const IDLE_SESSION_MS = parseInt(process.env.IDLE_SESSION_MS, 10) > 0
   ? parseInt(process.env.IDLE_SESSION_MS, 10)
@@ -52,6 +53,7 @@ const BASE_FILES = {
   salaryData: 'salary_data.json',
   reports: 'reports.json',
   llmConfig: 'llm-config.json',
+  aiCache: 'ai_cache.json',
 };
 
 // Every existing DATA_FILES.xxx reference resolves to the current user's dir.
@@ -67,35 +69,38 @@ const DATA_FILES = new Proxy({}, {
 const PLANS = {
   free: {
     label: 'Free',
-    features: { resumeParse: true, aiTailoring: false, aiInterview: false, llmConfig: false, repo: false, exports: false },
-    limits: { resumeParse: 20, aiTailoring: 0, aiInterview: 0, llmConfig: 0, repo: 0, exports: 0 },
+    features: { resumeParse: true, aiTailoring: false, aiInterview: false, llmView: true, llmConfig: false, repo: false, exports: false },
+    limits: { resumeParse: 20, aiTailoring: 0, aiInterview: 0, llmView: Infinity, llmConfig: 0, repo: 0, exports: 0 },
   },
   pro: {
     label: 'Pro',
-    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmConfig: false, repo: false, exports: true },
-    limits: { resumeParse: 500, aiTailoring: 300, aiInterview: 300, llmConfig: 0, repo: 0, exports: 500 },
+    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmView: true, llmConfig: false, repo: false, exports: true },
+    limits: { resumeParse: 500, aiTailoring: 300, aiInterview: 300, llmView: Infinity, llmConfig: 0, repo: 0, exports: 500 },
   },
   team: {
     label: 'Team',
-    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmConfig: false, repo: false, exports: true },
-    limits: { resumeParse: 5000, aiTailoring: 3000, aiInterview: 3000, llmConfig: 0, repo: 0, exports: 3000 },
+    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmView: true, llmConfig: false, repo: false, exports: true },
+    limits: { resumeParse: 5000, aiTailoring: 3000, aiInterview: 3000, llmView: Infinity, llmConfig: 0, repo: 0, exports: 3000 },
   },
   owner: {
     label: 'Owner',
-    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmConfig: true, repo: true, exports: true },
-    limits: { resumeParse: Infinity, aiTailoring: Infinity, aiInterview: Infinity, llmConfig: Infinity, repo: Infinity, exports: Infinity },
+    features: { resumeParse: true, aiTailoring: true, aiInterview: true, llmView: true, llmConfig: true, repo: true, exports: true },
+    limits: { resumeParse: Infinity, aiTailoring: Infinity, aiInterview: Infinity, llmView: Infinity, llmConfig: Infinity, repo: Infinity, exports: Infinity },
   },
 };
 
 const ROUTE_RULES = {
   'POST /api/tailor-resume': 'aiTailoring',
+  'POST /api/profile/enhance': 'aiTailoring',
   'POST /api/interview-prep': 'aiInterview',
   'POST /api/analyze-resume': 'resumeParse',
   'POST /api/upload-resume': 'resumeParse',
-  'GET /api/llm-config': 'llmConfig',
-  'POST /api/llm-config': 'llmConfig',
+  // Viewing and managing one's OWN models is available to every signed-in
+  // user; only clearing the whole configuration stays owner-only.
+  'GET /api/llm-config': 'llmView',
+  'POST /api/llm-config': 'llmView',
+  'POST /api/llm-test': 'llmView',
   'DELETE /api/llm-config': 'llmConfig',
-  'POST /api/llm-test': 'llmConfig',
   'GET /api/repo-files': 'repo',
   'POST /api/generate-cv': 'exports',
   'POST /api/generate-cover-letter': 'exports',
@@ -224,18 +229,20 @@ function getUserByEmail(email) {
   return Object.values(users).find(u => String(u.email || '').toLowerCase() === String(email || '').toLowerCase()) || null;
 }
 
-function createSession(userId) {
+function createSession(userId, remember = false) {
   const token = crypto.randomBytes(32).toString('hex');
   const sessions = readJSON(SESSIONS_FILE) || {};
   Object.keys(sessions).forEach(key => {
     if (new Date(sessions[key].expiresAt) < new Date()) delete sessions[key];
   });
   const now = Date.now();
+  const keepLogin = !!remember;
   sessions[token] = {
     userId: safeUserId(userId),
     createdAt: new Date(now).toISOString(),
     lastActivity: new Date(now).toISOString(),
-    expiresAt: new Date(now + SESSION_TTL_MS).toISOString(),
+    expiresAt: new Date(now + (keepLogin ? REMEMBER_TTL_MS : SESSION_TTL_MS)).toISOString(),
+    remember: keepLogin,
   };
   writeJSON(SESSIONS_FILE, sessions);
   return token;
@@ -319,8 +326,9 @@ function secureCookieFlag() {
   return process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
 }
 
-function sessionCookie(token) {
-  return `sid=${token}; Path=/; HttpOnly; SameSite=Lax${secureCookieFlag()}; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+function sessionCookie(token, remember = false) {
+  const ttl = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS;
+  return `sid=${token}; Path=/; HttpOnly; SameSite=Lax${secureCookieFlag()}; Max-Age=${Math.floor(ttl / 1000)}`;
 }
 
 function clearSessionCookie() {
@@ -337,22 +345,29 @@ function getSessionUser(req) {
   const now = Date.now();
   if (!session || new Date(session.expiresAt).getTime() < now) return null;
 
-  // Idle timeout: any authenticated request counts as activity. If the session
-  // has been quiet for longer than the idle window, drop it and require a new login.
+  // Idle timeout applies only to standard sessions. A "keep me logged in"
+  // session survives inactivity until its longer absolute expiry.
   const last = new Date(session.lastActivity || session.createdAt).getTime();
-  if (now - last >= IDLE_SESSION_MS) {
-    delete sessions[token];
-    writeJSON(SESSIONS_FILE, sessions);
-    return null;
-  }
-
-  // Sliding renewal: extend the idle window on every authenticated request.
-  // Only write when the timestamp actually moves (sessions are persisted to disk).
-  if (now - last > 1000) {
-    session.lastActivity = new Date(now).toISOString();
-    writeJSON(SESSIONS_FILE, sessions);
+  if (!session.remember) {
+    if (now - last >= IDLE_SESSION_MS) {
+      delete sessions[token];
+      writeJSON(SESSIONS_FILE, sessions);
+      return null;
+    }
+    // Sliding renewal: extend the idle window on every authenticated request.
+    if (now - last > 1000) {
+      session.lastActivity = new Date(now).toISOString();
+      writeJSON(SESSIONS_FILE, sessions);
+    }
   }
   return getUser(session.userId);
+}
+
+function sessionRemember(req) {
+  const match = (req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
+  if (!match) return false;
+  const session = (readJSON(SESSIONS_FILE) || {})[match[1]];
+  return !!(session && session.remember);
 }
 
 function consumeUsage(userId, feature) {
@@ -414,7 +429,7 @@ function registerUser(body) {
   };
   writeUsers(users);
   initializeUserData(id);
-  return { user: publicUser(users[id]), token: createSession(id) };
+  return { user: publicUser(users[id]), token: createSession(id, !!body?.remember) };
 }
 
 function loginUser(body) {
@@ -422,7 +437,7 @@ function loginUser(body) {
   const password = String(body?.password || '');
   const user = getUserByEmail(email);
   if (!user || !verifyPassword(password, user.passwordHash)) return { error: 'Invalid email or password' };
-  return { user: publicUser(user), token: createSession(user.id) };
+  return { user: publicUser(user), token: createSession(user.id, !!body?.remember) };
 }
 
 function logoutUser(req) {
@@ -458,8 +473,10 @@ module.exports = {
   readUsers,
   writeUsers,
   hashPassword,
+  createSession,
   initializeUserData,
   getSessionUser,
+  sessionRemember,
   authorize,
   consumeUsage,
   registerUser,

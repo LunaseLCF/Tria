@@ -87,7 +87,8 @@
 </div>
 
 <script>
-  const API = (location.port === '3100' || location.port === '') ? '' : 'http://127.0.0.1:3100';
+  // API and pages are served from the same origin — always use relative paths.
+  const API = '';
   const rows = document.getElementById('rows');
   const stats = document.getElementById('stats');
   const search = document.getElementById('search');

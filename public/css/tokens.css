@@ -13,7 +13,7 @@
   --panel-3: #eae6dd;
   --text: #1d2530;
   --muted: #5a6270;
-  --faint: #8a909a;
+  --faint: #626b78;
 
   /* Brand — harbour blue. No violet, no lavender. */
   --accent: #2c5877;
@@ -84,6 +84,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { min-height: 100%; }
+html { scroll-padding-top: 64px; }
 body {
   margin: 0;
   font-family: var(--font);
@@ -173,6 +174,33 @@ h1, h2, h3, h4 { line-height: 1.2; margin: 0; }
   display: inline-block; width: 20px; height: 20px; border: 3px solid var(--stroke-strong);
   border-top-color: var(--accent); border-radius: 50%; animation: spin .6s linear infinite;
 }
+
+/* Shared form errors: inline field message + focusable summary (03-C). */
+.field-error {
+  margin: -12px 0 var(--s-4);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--danger);
+}
+[aria-invalid="true"].form-input,
+[aria-invalid="true"].input-wrap input {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.error-summary {
+  margin-bottom: var(--s-5);
+  padding: 12px 16px;
+  border: 1px solid var(--danger);
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-13);
+}
+.error-summary[hidden] { display: none; }
+.error-summary strong { display: block; margin-bottom: 6px; font-weight: 650; }
+.error-summary ul { margin: 0; padding-left: 18px; }
+.error-summary li { margin: 2px 0; }
+.error-summary a { color: var(--danger); text-decoration: underline; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

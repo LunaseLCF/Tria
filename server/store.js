@@ -73,6 +73,19 @@ function initStore() {
       PRIMARY KEY (user_id, doc_key)
     );
 
+    -- Dedicated relational tables for the records that must always be queryable.
+    CREATE TABLE IF NOT EXISTS user_profiles (
+      user_id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_llm_configs (
+      user_id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS profile_photos (
       user_id TEXT PRIMARY KEY,
       ext TEXT NOT NULL,
@@ -94,11 +107,29 @@ function initStore() {
   if (!cols.some(c => c.name === 'last_activity')) {
     db.exec("ALTER TABLE sessions ADD COLUMN last_activity TEXT");
   }
+  if (!cols.some(c => c.name === 'remember')) {
+    db.exec("ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 0");
+  }
+
+  // Backfill the dedicated tables from the document store (idempotent on restart).
+  const syncLegacy = (docKey, table) => {
+    db.prepare(`
+      INSERT INTO ${table} (user_id, data, updated_at)
+      SELECT user_id, data, updated_at FROM user_documents WHERE doc_key = ?
+      ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
+    `).run(docKey);
+  };
+  syncLegacy('profile.json', 'user_profiles');
+  syncLegacy('llm-config.json', 'user_llm_configs');
   return db;
 }
 
 function requireDb() {
   return db || initStore();
+}
+
+function notifyNeon() {
+  try { require('./neon').scheduleSync(); } catch (e) { /* Neon is optional */ }
 }
 
 // ---------- path compatibility ----------
@@ -116,6 +147,17 @@ function docRefForFile(file) {
   return { userId: 'global', key: rel };
 }
 
+function syncStructuredDoc(ref, serialized, updatedAt) {
+  const table = ref.key === 'profile.json' ? 'user_profiles'
+    : ref.key === 'llm-config.json' ? 'user_llm_configs'
+    : null;
+  if (!table) return;
+  requireDb().prepare(`
+    INSERT INTO ${table} (user_id, data, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
+  `).run(ref.userId, serialized, updatedAt);
+}
+
 function readFile(file) {
   const ref = docRefForFile(file);
   const row = requireDb().prepare('SELECT data FROM user_documents WHERE user_id = ? AND doc_key = ?')
@@ -126,12 +168,16 @@ function readFile(file) {
 
 function writeFile(file, data) {
   const ref = docRefForFile(file);
+  const serialized = JSON.stringify(data);
+  const updatedAt = nowIso();
   requireDb().prepare(`
     INSERT INTO user_documents (user_id, doc_key, data, updated_at)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id, doc_key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
-  `).run(ref.userId, ref.key, JSON.stringify(data), nowIso());
+  `).run(ref.userId, ref.key, serialized, updatedAt);
+  syncStructuredDoc(ref, serialized, updatedAt);
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function getDoc(userId, key) {
@@ -197,6 +243,7 @@ function writeUsers(users) {
   });
   tx(users);
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function readSessions() {
@@ -208,6 +255,7 @@ function readSessions() {
       createdAt: row.created_at,
       expiresAt: row.expires_at,
       lastActivity: row.last_activity || row.created_at,
+      remember: !!row.remember,
     };
   });
   return out;
@@ -216,11 +264,11 @@ function readSessions() {
 function writeSessions(sessions) {
   const dbRef = requireDb();
   const insert = dbRef.prepare(`
-    INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity)
-    VALUES (@token, @userId, @createdAt, @expiresAt, @lastActivity)
+    INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity, remember)
+    VALUES (@token, @userId, @createdAt, @expiresAt, @lastActivity, @remember)
     ON CONFLICT(token) DO UPDATE SET
       user_id = excluded.user_id, created_at = excluded.created_at, expires_at = excluded.expires_at,
-      last_activity = excluded.last_activity
+      last_activity = excluded.last_activity, remember = excluded.remember
   `);
   const tx = dbRef.transaction(list => {
     const tokens = Object.keys(list || {});
@@ -236,20 +284,24 @@ function writeSessions(sessions) {
         createdAt: session.createdAt || nowIso(),
         expiresAt: session.expiresAt || nowIso(),
         lastActivity: session.lastActivity || session.createdAt || nowIso(),
+        remember: session.remember ? 1 : 0,
       });
     });
   });
   tx(sessions);
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function deleteSessions(tokens) {
   const stmt = requireDb().prepare('DELETE FROM sessions WHERE token = ?');
   requireDb().transaction(list => list.forEach(token => stmt.run(token)))(tokens || []);
+  notifyNeon();
 }
 
 function deleteSessionsForUser(userId) {
   requireDb().prepare('DELETE FROM sessions WHERE user_id = ?').run(safeUserId(userId));
+  notifyNeon();
 }
 
 function readResets() {
@@ -294,6 +346,7 @@ function writeResets(resets) {
   });
   tx(resets);
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function readUsage() {
@@ -323,6 +376,7 @@ function writeUsage(usage) {
   });
   tx(usage);
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 // ---------- profile photos ----------
@@ -362,11 +416,13 @@ function savePhoto(userId, meta, buffer) {
     uploadedAt: meta.uploadedAt || nowIso(),
   });
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function deletePhoto(userId) {
   requireDb().prepare('DELETE FROM profile_photos WHERE user_id = ?').run(safeUserId(userId));
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 function deleteUserData(userId) {
@@ -374,6 +430,8 @@ function deleteUserData(userId) {
   const uid = safeUserId(userId);
   const tx = dbRef.transaction(() => {
     dbRef.prepare('DELETE FROM user_documents WHERE user_id = ?').run(uid);
+    dbRef.prepare('DELETE FROM user_profiles WHERE user_id = ?').run(uid);
+    dbRef.prepare('DELETE FROM user_llm_configs WHERE user_id = ?').run(uid);
     dbRef.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
     dbRef.prepare('DELETE FROM password_resets WHERE user_id = ?').run(uid);
     dbRef.prepare('DELETE FROM usage WHERE user_id = ?').run(uid);
@@ -381,6 +439,7 @@ function deleteUserData(userId) {
   });
   tx();
   blobSync.scheduleBackup();
+  notifyNeon();
 }
 
 // ---------- one-time JSON -> SQLite migration ----------
@@ -499,6 +558,8 @@ function stats() {
     passwordResets: count('password_resets'),
     usageRows: count('usage'),
     documents: count('user_documents'),
+    profiles: count('user_profiles'),
+    llmConfigs: count('user_llm_configs'),
     photos: count('profile_photos'),
     path: DB_PATH,
   };

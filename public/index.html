@@ -13,6 +13,7 @@
   <title>AI Job Search — career assistant</title>
   <link rel="icon" href="/favicon.ico">
   <script src="/js/device.js"></script>
+  <script src="/js/form-validation.js"></script>
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/style.css">
 </head>
@@ -56,6 +57,10 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11H5a2 2 0 0 0-2 2v7h6V11z"/><path d="M14 7h-4v13h4V7z"/><path d="M19 4h-4v16h4V4z"/></svg>
           <span>Evaluate Fit</span>
         </button></li>
+        <li><button class="nav-item" data-page="cvdoctor" type="button">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
+          <span>CV Doctor</span>
+        </button></li>
         <li><button class="nav-item" data-page="apply" type="button">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           <span>Apply Workflow</span>
@@ -91,6 +96,10 @@
           <li><button class="nav-item" data-page="report" type="button">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
             <span>HTML Report</span>
+          </button></li>
+          <li><button class="nav-item" data-page="ad-video" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>
+            <span>Ad Video</span>
           </button></li>
           <li id="llm-config-nav-item" hidden><button class="nav-item" data-page="llm-config" type="button">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6m11-7h-6m-6 0H1m15.364-6.364l-4.243 4.243m-4.242 0L4.636 5.636m12.728 12.728l-4.243-4.243m-4.242 0L4.636 18.364"/></svg>
@@ -136,6 +145,7 @@
       <p class="auth-subtitle">AI Job Search</p>
       <div id="auth-error" class="alert alert-danger" style="display:none"></div>
       <form id="auth-form" onsubmit="submitAuth(event)">
+        <div class="error-summary" id="authErrorSummary" hidden></div>
         <div class="form-group" id="auth-name-group" style="display:none">
           <label>Name</label>
           <input type="text" id="auth-name" class="form-input" autocomplete="name">
@@ -154,11 +164,11 @@
     </div>
   </div>
 
-  <script src="/js/i18n.js?v=1795835804"></script>
+  <script src="/js/i18n.js?v=1795879718"></script>
   <script>
     // Set the saved language before the app renders its first page.
     if (window.initI18n) initI18n();
   </script>
-  <script src="/js/app.js?v=1795835804"></script>
+  <script src="/js/app.js?v=1796027685"></script>
 </body>
 </html>

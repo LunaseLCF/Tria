@@ -6,12 +6,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="site-kind" content="software">
-<title>AI Job Search — a tailored CV for every role</title>
-<meta name="description" content="AI Job Search reads your real experience, tailors a CV to each posting and gets you ready for the interview. Four levels, from free to unlimited.">
-<meta property="og:title" content="AI Job Search — a tailored CV for every role">
-<meta property="og:description" content="Your real experience, matched to the role. Start free.">
+<title data-i18n="AI Job Search — a tailored CV for every role">AI Job Search — a tailored CV for every role</title>
+<meta name="description" content="AI Job Search reads your real experience, tailors a CV to each posting and gets you ready for the interview. Four levels, from free to unlimited." data-i18n="AI Job Search reads your real experience, tailors a CV to each posting and gets you ready for the interview. Four levels, from free to unlimited.">
+<meta property="og:title" content="AI Job Search — a tailored CV for every role" data-i18n="AI Job Search — a tailored CV for every role">
+<meta property="og:description" content="Your real experience, matched to the role. Start free." data-i18n="Your real experience, matched to the role. Start free.">
 
 <meta name="theme-color" content="#f3f1ec">
+<script src="/js/i18n.js?v=1795879718"></script>
+<script>document.documentElement.lang = window.readStoredLang ? window.readStoredLang() : 'en';</script>
 <script src="/js/device.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,6 +29,7 @@
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <style>
+html { scroll-padding-top: 72px; }
 :root {
   --p-bg: #f3f1ec; --p-surface: #e6e2d9; --p-ink: #1d2530; --p-muted: #5a6270;
   --p-accent: #2c5877; --p-accent-ink: #ffffff; --p-action: #2c5877; --p-action-ink: #ffffff;
@@ -136,15 +139,20 @@
   <div class="wrap nav__bar">
     <a class="nav__logo" href="/"><span class="mark" data-mark="wordmark" aria-hidden="true"></span>AI Job Search</a>
     <nav class="nav__links" aria-label="Main">
-      <div class="nav__item"><a class="nav__link" href="#how">How it works</a></div>
+      <div class="nav__item"><a class="nav__link" href="#how" data-i18n="How it works">How it works</a></div>
       <!--<div class="nav__item"><a class="nav__link" href="#levels">Levels</a></div>
       <div class="nav__item"><a class="nav__link" href="#why">Why us</a></div> -->
       <div class="nav__item nav__item--mobile"><a class="nav__link" href="/login">Log in</a></div>
       <div class="nav__item nav__item--mobile"><a class="nav__link" href="/register">Create free account</a></div>
     </nav>
     <div class="nav__actions">
-      <a class="nav__link" href="/login">Log in</a>
-      <a class="btn btn--primary" href="/register">Create free account</a>
+      <a class="nav__link" href="/login" data-i18n="Log in">Log in</a>
+      <a class="btn btn--primary" href="/register" data-i18n="Create free account">Create free account</a>
+      <select id="lang-select" onchange="setLanguage(this.value)" style="background:var(--p-bg);border:1px solid var(--p-muted);border-radius:var(--r-sm);padding:4px 8px;font-size:13px;color:var(--p-ink);cursor:pointer;margin-left:8px">
+        <option value="en">EN</option>
+        <option value="th">TH</option>
+        <option value="cn">中文</option>
+      </select>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   </div>
@@ -154,10 +162,10 @@
   <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
-        <h1 id="hero-h">Job search that tailors your CV.</h1>
-        <p class="hero__lead">AI Job Search reads your real experience, tailors each application to the posting and gets you ready for the interview. Four levels, from 20 free parses a month to unlimited — nothing invented, just your experience said the right way.</p>
-        <div class="btn-row"><a class="btn btn--primary" href="/register">Create free account</a><a class="btn btn--secondary" href="/login">Log in</a></div>
-        <p class="hero__proof">One profile. Every application tailored from it.</p>
+        <h1 id="hero-h" data-i18n="Job search that tailors your CV.">Job search that tailors your CV.</h1>
+        <p class="hero__lead" data-i18n="AI Job Search reads your real experience, tailors each application to the posting and gets you ready for the interview. Four levels, from 20 free parses a month to unlimited — nothing invented, just your experience said the right way.">AI Job Search reads your real experience, tailors each application to the posting and gets you ready for the interview. Four levels, from 20 free parses a month to unlimited — nothing invented, just your experience said the right way.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="/register" data-i18n="Create free account">Create free account</a><a class="btn btn--secondary" href="/login" data-i18n="Log in">Log in</a></div>
+        <p class="hero__proof" data-i18n="One profile. Every application tailored from it.">One profile. Every application tailored from it.</p>
       </div>
       <div class="hero__art span-6 start-7" role="img" aria-label="AI Job Search matching a profile to three open roles, with a CV tailoring suggestion">
         <div class="ly-piece ly-piece--main d-win" aria-hidden="true">
@@ -191,11 +199,11 @@
 
   <section class="section" id="how" aria-labelledby="how-h">
     <div class="wrap">
-      <div class="section-head"><h2 id="how-h">From your experience to the offer. <span class="muted">Three things AI Job Search does for every application.</span></h2></div>
+      <div class="section-head"><h2 id="how-h" data-i18n="From your experience to the offer. Three things AI Job Search does for every application.">From your experience to the offer. <span class="muted">Three things AI Job Search does for every application.</span></h2></div>
       <div class="grid open-cards">
         <article class="card card--row">
-          <h3>Read your CV once</h3>
-          <p>Upload a CV. We pull out the roles, skills and dates so you never retype them.</p>
+          <h3 data-i18n="Read your CV once">Read your CV once</h3>
+          <p data-i18n="Upload a CV. We pull out the roles, skills and dates so you never retype them.">Upload a CV. We pull out the roles, skills and dates so you never retype them.</p>
           <div class="panel panel--inset" role="img" aria-label="A parsed profile with roles, skills and dates extracted from a CV">
             <div class="stage"><div class="at-rise fit"><div class="d-card d-receipt" aria-hidden="true">
               <div class="d-card__row"><h5>Profile parsed</h5><span class="d-chip">Done</span></div>
@@ -206,8 +214,8 @@
           </div>
         </article>
         <article class="card card--row">
-          <h3>Tailor it to the role</h3>
-          <p>Paste a job ad. We reorder and rephrase what is already true about you — nothing invented.</p>
+          <h3 data-i18n="Tailor it to the role">Tailor it to the role</h3>
+          <p data-i18n="Paste a job ad. We reorder and rephrase what is already true about you — nothing invented.">Paste a job ad. We reorder and rephrase what is already true about you — nothing invented.</p>
           <div class="panel panel--inset" role="img" aria-label="A CV summary rewritten to match a supply chain role">
             <div class="stage"><div class="at-rise fit"><div class="d-card" aria-hidden="true">
               <div class="d-card__row"><h5>Supply Chain Lead</h5><span class="d-chip">94% fit</span></div>
@@ -218,8 +226,8 @@
           </div>
         </article>
         <article class="card card--row">
-          <h3>Prep for the interview</h3>
-          <p>Practise the questions this role actually asks, with answers grounded in your own profile.</p>
+          <h3 data-i18n="Prep for the interview">Prep for the interview</h3>
+          <p data-i18n="Practise the questions this role actually asks, with answers grounded in your own profile.">Practise the questions this role actually asks, with answers grounded in your own profile.</p>
           <div class="panel panel--inset" role="img" aria-label="An interview prep card with three role-specific questions">
             <div class="stage"><div class="at-rise fit"><div class="d-card" aria-hidden="true">
               <div class="d-card__row"><h5>Interview prep</h5><span class="d-chip">3 questions</span></div>
@@ -237,23 +245,23 @@
     <div class="wrap">
       <div class="section-head" style="max-width:none">
         <p class="section__lead">Your experience, kept intact. Four published levels, three interface languages, and owner-only control of the deployment.</p>
-        <h1 class="mo-lt__type" id="why-h">Less formatting. More interviews.</h1>
+        <h2 class="mo-lt__type" id="why-h" data-i18n="Less formatting. More interviews.">Less formatting. More interviews.</h2>
       </div>
       <div class="grid why-grid">
         <article class="card why-card span-4">
           <span class="why-index">01 / YOUR FACTS</span>
-          <h3>Nothing invented</h3>
-          <p>Your CV is parsed once into roles, skills and dates. Every tailored summary and answer is rewritten from what is already true — no fabricated metrics or employers.</p>
+          <h3 data-i18n="Nothing invented">Nothing invented</h3>
+          <p data-i18n="Your CV is parsed once into roles, skills and dates. Every tailored summary and answer is rewritten from what is already true — no fabricated metrics or employers.">Your CV is parsed once into roles, skills and dates. Every tailored summary and answer is rewritten from what is already true — no fabricated metrics or employers.</p>
         </article>
         <article class="card why-card span-4">
           <span class="why-index">02 / ONE WORKSPACE</span>
-          <h3>From search to interview</h3>
-          <p>Match a posting, tailor the CV, track the application and build interview prep in the same workspace. The interface follows your language: English, ไทย or 中文.</p>
+          <h3 data-i18n="From search to interview">From search to interview</h3>
+          <p data-i18n="Match a posting, tailor the CV, track the application and build interview prep in the same workspace.">Match a posting, tailor the CV, track the application and build interview prep in the same workspace. The interface follows your language: English, ไทย or 中文.</p>
         </article>
         <article class="card why-card span-4">
           <span class="why-index">03 / CLEAR CONTROL</span>
-          <h3>Limits you can see</h3>
-          <p>Four levels with published monthly allowances. LLM configuration, repository browsing and user administration stay with the owner account only.</p>
+          <h3 data-i18n="Limits you can see">Limits you can see</h3>
+          <p data-i18n="Four levels with published monthly allowances. LLM configuration, repository browsing and user administration stay with the owner account only.">Four levels with published monthly allowances. LLM configuration, repository browsing and user administration stay with the owner account only.</p>
         </article>
       </div>
     </div>
@@ -323,8 +331,8 @@
           <a class="nav__logo" href="/"><span class="mark" data-mark="wordmark" aria-hidden="true"></span>AI Job Search</a>
           <p class="footer__lede">Your real experience, matched to the role.</p>
         </div>
-        <div class="span-3 start-7 footer__col"><h4>Account</h4><ul><li><a href="/register">Create account</a></li><li><a href="/login">Log in</a></li><li><a href="/reset-password">Reset password</a></li></ul></div>
-        <div class="span-3 footer__col"><h4>Explore</h4><ul><li><a href="#how">How it works</a></li><li><a href="#levels">Levels</a></li><li><a href="#why">Why us</a></li></ul></div>
+        <div class="span-3 start-7 footer__col"><h4 data-i18n="Account">Account</h4><ul><li><a href="/register" data-i18n="Create account">Create account</a></li><li><a href="/login" data-i18n="Log in">Log in</a></li><li><a href="/reset-password" data-i18n="Reset password">Reset password</a></li></ul></div>
+        <div class="span-3 footer__col"><h4 data-i18n="Explore">Explore</h4><ul><li><a href="#how" data-i18n="How it works">How it works</a></li><li><a href="#levels">Levels</a></li><li><a href="#why" data-i18n="Why us">Why us</a></li></ul></div>
       </div>
       <div class="footer__legal"><span>&copy; 2026 AI Job Search</span></div>
     </div>
@@ -333,5 +341,6 @@
 <script type="module" src="assets/system.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
+<script>if(typeof initI18n==='function')initI18n();</script>
 </body>
 </html>

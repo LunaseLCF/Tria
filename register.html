@@ -13,6 +13,8 @@
 <meta property="og:description" content="Your AI-powered career assistant.">
 <link rel="icon" href="/favicon.ico">
 <script src="/js/device.js"></script>
+<script src="/js/form-validation.js"></script>
+<script src="/js/i18n.js?v=1795879718"></script>
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/auth.css">
 </head>
@@ -33,25 +35,33 @@
       </div>
     </div>
     <div class="hero-body">
-      <span class="pill"><span class="dot"></span> AI-POWERED CAREER ASSISTANT</span>
-      <h1>Build your next role.<br><span>Start here.</span></h1>
-      <p>Create an account to save your profile, track applications, and generate tailored CVs and interview prep.</p>
+      <span class="pill"><span class="dot"></span> <span data-i18n="AI-POWERED CAREER ASSISTANT">AI-POWERED CAREER ASSISTANT</span></span>
+      <h1><span data-i18n="Build your next role.">Build your next role.</span><br><span data-i18n="Start here.">Start here.</span></h1>
+      <p data-i18n="Create an account to save your profile, track applications, and generate tailored CVs and interview prep.">Create an account to save your profile, track applications, and generate tailored CVs and interview prep.</p>
     </div>
     <div class="features">
-      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><circle cx="11" cy="11" r="2.5"/><path d="m16 16 5 5"/></svg> Profile matching</div>
-      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg> Application tracker</div>
-      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg> Salary lookup</div>
+      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><circle cx="11" cy="11" r="2.5"/><path d="m16 16 5 5"/></svg> <span data-i18n="Profile matching">Profile matching</span></div>
+      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg> <span data-i18n="Application tracker">Application tracker</span></div>
+      <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg> <span data-i18n="Salary lookup">Salary lookup</span></div>
     </div>
   </section>
   <section class="form-side" aria-label="Register form">
     <div class="form-wrap">
+      <div class="lang-picker" aria-label="Language">
+        <select id="lang-select" onchange="if(window.setLanguage)setLanguage(this.value)">
+          <option value="en">EN</option>
+          <option value="th">TH</option>
+          <option value="cn">中文</option>
+        </select>
+      </div>
       <div class="form-head">
-        <div class="eyebrow">CREATE ACCOUNT</div>
-        <h2>Create your account</h2>
-        <p>Start searching smarter in under a minute.</p>
+        <div class="eyebrow" data-i18n="CREATE ACCOUNT">CREATE ACCOUNT</div>
+        <h2 data-i18n="Create your account">Create your account</h2>
+        <p data-i18n="Start searching smarter in under a minute.">Start searching smarter in under a minute.</p>
       </div>
       <form id="registerForm" novalidate>
-        <label class="field-label" for="fullName">Name</label>
+        <div class="error-summary" id="formErrorSummary" hidden></div>
+        <label class="field-label" for="fullName" data-i18n="Name">Name</label>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c.7-3.5 3.5-5.5 7-5.5s6.3 2 7 5.5"/></svg>
           <input id="fullName" name="name" type="text" placeholder="Your name" autocomplete="name" required>
@@ -61,34 +71,35 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>
           <input id="email" name="email" type="email" placeholder="you@example.com" autocomplete="username" required>
         </div>
-        <label class="field-label" for="password">Password</label>
+        <label class="field-label" for="password" data-i18n="Password">Password</label>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10.5" rx="2.3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/></svg>
           <input id="password" name="password" type="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required>
           <button class="eye" type="button" id="togglePw" aria-label="Show password"><svg id="eyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
         </div>
-        <label class="field-label" for="confirmPassword">Confirm password</label>
+        <label class="field-label" for="confirmPassword" data-i18n="Confirm password">Confirm password</label>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10.5" rx="2.3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/></svg>
           <input id="confirmPassword" name="confirmPassword" type="password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" required>
         </div>
-        <div class="lang-hint">Interface available in <b>English</b>, <b>ไทย</b>, <b>中文</b></div>
-        <button class="submit" type="submit" id="submitBtn"><span id="submitText">Create account</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+        <div class="lang-hint" data-i18n="Interface available in English, ไทย, 中文">Interface available in <b>English</b>, <b>ไทย</b>, <b>中文</b></div>
+        <button class="submit" type="submit" id="submitBtn"><span id="submitText" data-i18n="Create account">Create account</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
         <div class="status" id="status" role="status" aria-live="polite"></div>
       </form>
-      <div class="plan-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg> Pro access enabled — no credit card required.</div>
-      <p class="signup">Already have an account? <a href="login.html">Sign in</a></p>
-      <p class="signup" style="margin-top:10px"><a href="admin.html" style="color:#8f9dc8;font-size:11px;font-weight:500">Admin panel</a></p>
-      <div class="safe-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.4c0 4.7 3.1 8.2 7.5 9.6 4.4-1.4 7.5-4.9 7.5-9.6V6z"/><path d="m9 12 2 2 4-4"/></svg> Your job search data stays in your workspace</div>
+      <div class="plan-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg> <span data-i18n="Pro access enabled — no credit card required.">Pro access enabled — no credit card required.</span></div>
+      <p class="signup"><span data-i18n="Already have an account?">Already have an account?</span> <a href="login.html" data-i18n="Sign in">Sign in</a></p>
+      <div class="safe-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.4c0 4.7 3.1 8.2 7.5 9.6 4.4-1.4 7.5-4.9 7.5-9.6V6z"/><path d="m9 12 2 2 4-4"/></svg> <span data-i18n="Your job search data stays in your workspace">Your job search data stays in your workspace</span></div>
     </div>
   </section>
 </main>
 
 <script>
 
-  const API = (location.port === '3100' || location.port === '') ? '' : 'http://127.0.0.1:3100';
+  // API and pages are served from the same origin — always use relative paths.
+  const API = '';
   const form = document.getElementById('registerForm');
   const status = document.getElementById('status');
+  const summary = document.getElementById('formErrorSummary');
   const pw = document.getElementById('password');
   const confirm = document.getElementById('confirmPassword');
   const eye = document.getElementById('togglePw');
@@ -102,26 +113,35 @@
     const show = pw.type === 'password';
     pw.type = show ? 'text' : 'password';
     eyeIcon.innerHTML = show ? closedEye : openEye;
-    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    eye.setAttribute('aria-label', show ? (window.tr ? tr('Hide password') : 'Hide password') : (window.tr ? tr('Show password') : 'Show password'));
     pw.focus();
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     setStatus('', '');
-    const name = document.getElementById('fullName').value.trim();
-    const email = document.getElementById('email').value.trim();
-    if (name.length < 2) { setStatus('Please enter your name.', 'error'); return; }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setStatus('Please enter a valid email address.', 'error'); return; }
-    if (pw.value.length < 8) { setStatus('Password must be at least 8 characters.', 'error'); return; }
-    if (pw.value !== confirm.value) { setStatus('Passwords do not match.', 'error'); return; }
-    btn.disabled = true; btnText.textContent = 'Creating account…';
+    FormValidation.clearErrors(form, summary);
+    const nameInput = document.getElementById('fullName');
+    const emailInput = document.getElementById('email');
+    const name = nameInput.value.trim();
+    const email = emailInput.value.trim();
+    const T = window.tr || (x => x);
+    const errors = [];
+    if (name.length < 2) errors.push({ input: nameInput, message: T('Please enter your name.') });
+    if (!FormValidation.EMAIL_RE.test(email)) errors.push({ input: emailInput, message: T('Please enter a valid email address.') });
+    if (pw.value.length < 8) errors.push({ input: pw, message: T('Password must be at least 8 characters.') });
+    if (pw.value !== confirm.value) errors.push({ input: confirm, message: T('Passwords do not match.') });
+    if (errors.length) {
+      FormValidation.showErrors(form, errors, summary);
+      return;
+    }
+    btn.disabled = true; btnText.textContent = T('Creating account…');
     try {
       const res = await fetch(API + '/api/auth/register', {method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body:JSON.stringify({name, email, password:pw.value})});
       const data = await res.json();
-      if (!res.ok || !data.ok) { setStatus(data.error || 'Could not create account.', 'error'); }
-      else { setStatus('Account created for ' + email + ' — opening your workspace…', 'success'); window.location.href = '/app'; return; }
-    } catch (err) { setStatus('Cannot reach the application server. Make sure the app is running on port 3100.', 'error'); }
-    btn.disabled = false; btnText.textContent = 'Create account';
+      if (!res.ok || !data.ok) { setStatus(data.error || T('Could not create account.'), 'error'); }
+      else { setStatus(T('Account created') + ' ' + email + ' — ' + T('opening your workspace…'), 'success'); window.location.href = '/app'; return; }
+    } catch (err) { setStatus(T('Cannot reach the application server. Make sure the app is running on port 3100.'), 'error'); }
+    btn.disabled = false; btnText.textContent = T('Create account');
   });
 
   (async () => {
@@ -131,6 +151,9 @@
       if (data && data.user) window.location.replace('/app');
     } catch (e) { /* stay on the register page */ }
   })();
+
+  // Initialise the interface language (EN / TH / 中文) and keep the dropdown in sync.
+  if (window.initI18n) window.initI18n();
 
 </script>
 </body>
