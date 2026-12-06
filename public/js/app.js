@@ -63,7 +63,9 @@ function startIdleWatchdog() {
     currentUser = null;
     entitlements = null;
     try { sessionStorage.setItem('authNotice', 'You were signed out after 3 minutes of inactivity.'); } catch (e) { /* ignore */ }
-    window.location.assign('/login?reason=idle');
+    // Land on the index page (sign-in / register available there) rather than a
+    // forced sign-in screen, consistent with the unauthenticated-visit behavior.
+    window.location.assign('/');
   }, 5000); // check every 5s; server is the source of truth for the 3-minute window
 }
 
@@ -326,6 +328,54 @@ function detectJobCountry(location) {
   for (const [country, re] of JOB_LOCATION_COUNTRY) if (re.test(text)) return country;
   return '';
 }
+
+/**
+ * Guard a candidate search keyword: strip resume-parser label prefixes that can
+ * leak into terms ("职位名称： X" -> "X"), and drop anything that is essentially
+ * the candidate's own personal name (which must never appear as a job-search
+ * keyword). Returns the cleaned term, or '' if the term should be discarded.
+ */
+function cleanKeywordTerm(term, profile) {
+  let t = String(term || '').trim();
+  if (!t) return '';
+  // Drop resume-parser label prefixes (Chinese / English field labels).
+  t = t.replace(/^(?:职位名称|职位|职务|性别|年龄|民族|籍贯|学历|学位|毕业院校)\s*[:：]\s*/g, '').trim();
+  // A resume header glued onto a line ("EDWARD ... | PROFESSIONAL RESUME") —
+  // keep only the text before the pipe; never let the header reach a keyword.
+  t = t.split(/\s*[|]\s*/)[0].trim();
+  if (!t) return '';
+  // Capability-label fragments split on "&" ("/" or "-" at the boundary), e.g.
+  // "Key Account &", "& Business Development". Not usable search keywords.
+  if (/^[&\-/]|[-/]\s*$/.test(t) || /^&|&$/.test(t.trim())) return '';
+  // A compound joined with "&" that does NOT end in a job-title word is a
+  // capability label, not a role ("Cost Control & Contract Negotiation").
+  // "Import & Export Manager" keeps its "Manager" suffix, so it is a role.
+  const roleSuffix = /\b(manager|managers|specialist|specialists|lead|leader|analyst|engineer|engineers|director|supervisor|coordinator|consultant|head|executive|officer|representative|associate)\b$/i;
+  if (/&/.test(t) && !roleSuffix.test(t.trim())) return '';
+  // The candidate's own name (with appended contact noise the parser glues on,
+  // e.g. "Edward 赖建方性别： 男" -> "Edward 赖建方").
+  const rawName = String((profile && profile.identity && profile.identity.name) || '').trim();
+  const stripNoise = s => String(s).replace(/(性别|年龄|民族|籍贯|学历|学位)\s*[:：]?\s*\S*/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = stripNoise(rawName);
+  const nameTokens = name.toLowerCase().split(/\s+/).filter(x => x.length > 2);
+  const low = t.toLowerCase();
+  // Resume-header / personal-name junk fragments.
+  const resumeHeader = /professional\s*resume|curriculum\s*vitae|\bresume\b|\bcurriculum\b/i.test(low);
+  if (resumeHeader && nameTokens.length) {
+    const hits = nameTokens.filter(nk => low.includes(nk)).length;
+    if (hits >= Math.min(2, nameTokens.length)) return '';
+  }
+  if (nameTokens.length >= 2) {
+    const hits = nameTokens.filter(nk => low.includes(nk)).length;
+    // If EVERY name token is present, the term is the candidate's own name
+    // (possibly with "Senior"/"Lead"/resume-header glued on) — never a job.
+    if (hits === nameTokens.length) return '';
+    // Or the name plus only resume-header junk (Senior/Lead + RESUME) — drop.
+    const junkOnly = /^\s*(?:senior|sr|lead|junior|jr)?\s*(?:edward|lai|chien|fang|\S*)?(?:professional)?\s*(?:resume|cv|vitae)?\s*$/i;
+    if (hits >= nameTokens.length - 1 && resumeHeader) return '';
+  }
+  return t;
+}
 function jobMatchesProfileLocation(job) {
   const profileLoc = String(window._jobProfileLocation || '').trim().toLowerCase();
   if (!profileLoc) return true;
@@ -367,11 +417,14 @@ async function renderSearch() {
   const countryLabel = detectJobCountry(profileLocation);
   const criteria = window._jobProfileCriteria;
   // Include every configured priority (and profile role), not just the first.
-  const allQueryTerms = [...new Set([
+  const rawQueryTerms = [...new Set([
     ...queries.flatMap(q => (q && Array.isArray(q.terms) ? q.terms : [])),
     ...((profile.searchConfig && profile.searchConfig.roleTitles) || []),
     ...(criteria.roles || []),
   ].map(t => String(t || '').trim()).filter(Boolean))];
+  // Guard: strip candidate-name fragments and resume-parser label prefixes that
+  // can leak into search keywords (e.g. "职位名称： X", a lone personal name).
+  const allQueryTerms = rawQueryTerms.map(t => cleanKeywordTerm(t, profile)).filter(Boolean);
   const defaultKeywords = allQueryTerms.join(', ') || (criteria.roles || [])[0] || '';
   const siteKeywords = (profile.searchConfig && profile.searchConfig.roleTitles || [])[0]
     || (criteria.roles || [])[0] || '';
@@ -381,10 +434,40 @@ async function renderSearch() {
     (criteria.companies || []).length ? `${criteria.companies.length} target companies` : '',
   ].filter(Boolean).join(' · ') || 'no profile criteria';
 
+  // Multi-domain understanding + distilled strengths, read from the full CV
+  // (not just the primary role) — surfaced so the candidate sees the system
+  // understood their multi-discipline background.
+  const cvDomains = Array.isArray(discovered.domains) ? discovered.domains : [];
+  const cvHighlights = Array.isArray(discovered.highlights) ? discovered.highlights : [];
+  const cvInsightHtml = (cvDomains.length || cvHighlights.length) ? `
+    <div class="card" style="margin-bottom:14px;border-color:var(--accent)">
+      <div class="card-title" style="margin-bottom:8px">🧠 ${escapeHtml(tr('What we understood from your resume'))}</div>
+      ${cvDomains.length ? `
+        <div style="font-size:13px;color:var(--muted);margin-bottom:6px">${escapeHtml(tr('You span these areas — each becomes its own search track:'))}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${cvDomains.map(d => `
+            <span class="badge badge-active" style="font-weight:600">${escapeHtml(d.label || d.key)}</span>
+          `).join('')}
+        </div>
+        ${cvDomains.filter(d => (d.roles || []).length).length ? `
+          <div style="margin-top:10px;font-size:12px;color:var(--muted);line-height:1.7">
+            ${cvDomains.filter(d => (d.roles || []).length).map(d => `<div><strong>${escapeHtml(d.label || d.key)}:</strong> ${escapeHtml((d.roles || []).slice(0, 3).join(', '))}</div>`).join('')}
+          </div>` : ''}
+      ` : ''}
+      ${cvHighlights.length ? `
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--stroke)">
+          <div style="font-size:13px;color:var(--muted);margin-bottom:6px">✨ ${escapeHtml(tr('Your strengths, read from this resume:'))}</div>
+          <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">
+            ${cvHighlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}
+          </ul>
+        </div>` : ''}
+    </div>` : '';
+
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">${escapeHtml(tr('Job Search'))}</h1>
     <p class="page-subtitle">${escapeHtml(tr('Only jobs matching your profile are listed'))}</p>
-    ${aiOptInCard('jobs/discovered')}
+
+    ${cvInsightHtml}
 
     <div class="alert alert-info" style="margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -406,6 +489,19 @@ async function renderSearch() {
         <input type="text" class="form-input" id="site-keywords" placeholder="${escapeHtml(tr('e.g. Import Export Manager'))}" value="${escapeHtml(siteKeywords)}" oninput="loadJobSites()">
       </div>
       <div id="job-sites-list"><div style="padding:12px"><div class="loader" style="display:inline-block"></div> ${escapeHtml(tr('Loading sites...'))}</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-title" style="margin-bottom:6px">✨ ${escapeHtml(tr('Describe your ideal job'))}</div>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 10px">${escapeHtml(tr('Write what you want in plain language — the AI turns it into search keywords, skills, level, location and salary, then you can search with one click.'))}</p>
+      <div class="form-group">
+        <label for="ideal-job-input">${escapeHtml(tr('e.g. 我想找一个曼谷的后端开发工程师，3 年经验，会 Node.js 和 PostgreSQL，薪资 60k 泰铢'))}</label>
+        <textarea id="ideal-job-input" class="form-input" rows="3" placeholder="${escapeHtml(tr('Describe the role, skills, location and salary you want...'))}"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button class="btn btn-primary" onclick="generateIdealProfile()">${escapeHtml(tr('Generate job profile'))}</button>
+      </div>
+      <div id="ideal-profile-result" style="margin-top:14px"></div>
     </div>
 
     <div class="card" style="margin-bottom:14px">
@@ -599,6 +695,89 @@ async function removeCustomSite(id) {
 }
 
 /**
+ * Turn a plain-language description into a structured ideal-job profile.
+ * Falls back to rule-based extraction when no LLM is configured (source: rules).
+ */
+async function generateIdealProfile() {
+  const input = document.getElementById('ideal-job-input');
+  const out = document.getElementById('ideal-profile-result');
+  if (!input || !out) return;
+  const text = (input.value || '').trim();
+  if (!text) { out.innerHTML = `<div class="alert alert-warning">${escapeHtml(tr('Please describe the job you want first.'))}</div>`; return; }
+
+  out.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:12px"><div class="loader"></div> ' + escapeHtml(tr('Building your job profile...')) + '</div>';
+  try {
+    const r = await API.post('job-profile/generate', {
+      text,
+      language: currentUILanguage(),
+      useProfile: false,
+      save: false,
+    });
+    const p = r.profile || {};
+    const list = arr => (Array.isArray(arr) ? arr : []).map(x => `<span class="badge" style="margin:2px 4px 2px 0;display:inline-block">${escapeHtml(x)}</span>`).join('');
+    const salary = p.salary && p.salary.raw ? escapeHtml(p.salary.raw) : `${escapeHtml(tr('Not specified'))}`;
+    const unknownHtml = (p.unknowns || []).length
+      ? `<div style="font-size:12px;color:var(--muted);margin-top:8px"><strong>${escapeHtml(tr('Still unclear:'))}</strong> ${escapeHtml((p.unknowns || []).join(' · '))}</div>`
+      : '';
+    out.innerHTML = `
+      <div style="padding:12px;border:1px solid var(--border);border-radius:8px">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${escapeHtml(tr('Source:'))} ${escapeHtml(r.source === 'llm' ? 'AI' : tr('rules'))}</div>
+        <div><strong>${escapeHtml(tr('Target roles:'))}</strong> ${list(p.roles)}</div>
+        <div style="margin-top:6px"><strong>${escapeHtml(tr('Skills:'))}</strong> ${list(p.skills)}</div>
+        <div style="margin-top:6px"><strong>${escapeHtml(tr('Level:'))}</strong> ${escapeHtml(p.level || tr('Not specified'))} &nbsp; <strong>${escapeHtml(tr('Location:'))}</strong> ${escapeHtml(p.location || tr('Not specified'))}</div>
+        <div style="margin-top:6px"><strong>${escapeHtml(tr('Expected salary:'))}</strong> ${salary}</div>
+        ${unknownHtml}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="btn btn-primary" onclick="searchWithIdealProfile()">${escapeHtml(tr('Search jobs with this profile'))}</button>
+          <button class="btn btn-secondary" onclick="saveIdealProfile()">${escapeHtml(tr('Save as search query'))}</button>
+        </div>
+        <div id="ideal-search-results" style="margin-top:12px"></div>
+      </div>`;
+    window._idealProfile = r;
+  } catch (e) {
+    out.innerHTML = `<div class="alert alert-danger">${escapeHtml(tr('Failed:'))} ${escapeHtml(e?.data?.error || e.message)}</div>`;
+  }
+}
+
+/** Run the search using the generated keyword payload. */
+async function searchWithIdealProfile() {
+  const r = window._idealProfile;
+  const out = document.getElementById('ideal-search-results');
+  if (!r || !r.searchPayload || !out) return;
+  out.innerHTML = '<div style="padding:8px"><div class="loader" style="display:inline-block"></div> ' + escapeHtml(tr('Searching...')) + '</div>';
+  try {
+    const res = await API.post('jobs/search', { ...r.searchPayload, language: currentUILanguage() });
+    const jobs = Array.isArray(res.jobs) ? res.jobs : [];
+    out.innerHTML = jobs.length
+      ? `<div style="font-size:13px"><strong>${escapeHtml(tr('Found'))} ${jobs.length} ${escapeHtml(tr('jobs'))}</strong>` +
+        jobs.slice(0, 10).map(j => `<div style="padding:6px 0;border-bottom:1px solid var(--border)">${escapeHtml(j.title || '')} · ${escapeHtml(j.company || '')} <span style="color:var(--muted)">${escapeHtml(j.location || '')}</span></div>`).join('') + '</div>'
+      : `<div class="alert alert-info">${escapeHtml(tr('No matching jobs found. Try broader keywords.'))}</div>`;
+  } catch (e) {
+    out.innerHTML = `<div class="alert alert-danger">${escapeHtml(tr('Search failed:'))} ${escapeHtml(e?.data?.error || e.message)}</div>`;
+  }
+}
+
+/** Persist the generated terms as a saved search priority. */
+async function saveIdealProfile() {
+  const r = window._idealProfile;
+  if (!r || !r.profile) return;
+  const p = r.profile;
+  try {
+    const existing = await API.get('search-queries');
+    const priorities = Array.isArray(existing.priorities) ? existing.priorities : [];
+    priorities.push({
+      name: (p.roles || [])[0] || tr('Ideal job'),
+      terms: [...new Set([...(p.roles || []), ...(p.keywords || [])])].filter(Boolean).slice(0, 20),
+      websearch: Array.isArray(p.skills) ? p.skills.slice(0, 12) : [],
+    });
+    await API.put('search-queries', { priorities, locationFilter: existing.locationFilter || {} });
+    alert(tr('Saved as a search query.'));
+  } catch (e) {
+    alert(tr('Failed to save:') + ' ' + (e?.data?.error || e.message));
+  }
+}
+
+/**
  * Search live job boards. With allQueries=true, every saved priority is run as
  * its own search and the results are combined (deduplicated by URL).
  */
@@ -616,7 +795,8 @@ async function performSearch(allQueries = false) {
       const terms = [...new Set([
         ...(Array.isArray(q?.terms) ? q.terms : []),
         ...(Array.isArray(q?.websearch) ? q.websearch : []),
-      ].map(t => String(t || '').trim()).filter(Boolean))];
+      ].map(t => String(t || '').trim()).filter(Boolean))]
+        .map(t => cleanKeywordTerm(t, window.profileData)).filter(Boolean);
       return { label: String(q?.name || terms[0] || 'Saved query'), terms: terms.join(', ') };
     }).filter(q => q.terms);
     if (fromSaved.length) searches = fromSaved;
@@ -902,6 +1082,12 @@ async function renderEvaluate() {
 
     <div id="eval-results"></div>
   `;
+  // 从浏览器插件深链导入的 JD（?page=evaluate&jd=...），渲染后填入。
+  if (window._pendingImportedJD) {
+    const box = document.getElementById('eval-posting');
+    if (box) { box.value = window._pendingImportedJD; box.focus(); }
+    window._pendingImportedJD = null;
+  }
 }
 
 async function runEvaluation() {
@@ -1081,13 +1267,13 @@ async function runCVDoctor() {
 
   let data;
   const lang = currentUILanguage();
-  try { data = await API.post(`job-fit?ai=1&lang=${encodeURIComponent(lang)}`, body); }
+  try { data = await API.post(`cv-doctor?ai=0&lang=${encodeURIComponent(lang)}`, body); }
   catch (e) {
     results.innerHTML = `<div class="alert alert-warning">${escapeHtml(tr('Analysis failed:'))} ${escapeHtml(e.message || tr('unknown error'))}</div>`;
     return;
   }
   window._cvDoctorData = data;
-  results.innerHTML = jobFitResultsHtml(data);
+  results.innerHTML = cvDoctorResultsHtml(data);
 }
 
 function jobFitEvidenceHtml(ev) {
@@ -1117,22 +1303,41 @@ function jobFitResultsHtml(data) {
       ${data.postingLabel ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">${escapeHtml(tr('Target:'))} ${escapeHtml(data.postingLabel)}</div>` : ''}
     </div>`;
 
-  const strongMatches = matches.filter(m => m.type === 'strong');
-  const listedMatches = matches.filter(m => m.type === 'listed');
-  const matchItem = (m, label) => `
+  // Group matches by tier: hard requirements first, then interview/bonus
+  const hardMatches = matches.filter(m => m.type === 'strong' && (m.tier === 'hard' || !m.tier));
+  const listedHard = matches.filter(m => m.type === 'listed' && (m.tier === 'hard' || !m.tier));
+  const interviewMatches = matches.filter(m => m.tier === 'interview');
+  const optionalMatches = matches.filter(m => m.tier === 'wishlist' || m.type === 'optional');
+
+  const matchItem = (m, label, icon) => `
     <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
-      <div style="font-size:14px;font-weight:600">✓ ${escapeHtml(m.requirement)} <span class="badge badge-active" style="margin-left:6px">${escapeHtml(tr(label))}</span></div>
+      <div style="font-size:14px;font-weight:600">${icon || '✓'} ${escapeHtml(m.requirement)} <span class="badge badge-active" style="margin-left:6px">${escapeHtml(tr(label))}</span></div>
       <div style="font-size:12px;color:var(--muted)">${escapeHtml(m.reason)}</div>
       ${jobFitEvidenceHtml(m)}
     </div>`;
 
-  const fitsHtml = `
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-header"><div class="card-title">${escapeHtml(tr('✅ Where you FIT — and why'))}</div></div>
-      ${matches.length
-        ? strongMatches.map(m => matchItem(m, 'Strong match')).join('') + listedMatches.map(m => matchItem(m, 'Listed, not proven')).join('')
-        : `<p style="font-size:13px;color:var(--muted)">${escapeHtml(tr('No clear matches found for this job.'))}</p>`}
-    </div>`;
+  // Hard requirements section - what matters most
+  const hardFitsHtml = (hardMatches.length || listedHard.length) ? `
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Core fits — must-have requirements met'))}</div></div>
+      ${hardMatches.map(m => matchItem(m, 'Strong match')).join('') + listedHard.map(m => matchItem(m, 'Listed, not proven')).join('')}
+    </div>` : '';
+
+  // Interview-ready evidence - soft skills useful for prep
+  const interviewFitsHtml = interviewMatches.length ? `
+    <div class="card" style="margin-bottom:12px;border-color:var(--neutral)">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Interview-ready evidence'))}</div></div>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 8px">${escapeHtml(tr('Soft-skill items shown for interview prep only. These do not affect your match score.'))}</p>
+      ${interviewMatches.map(m => matchItem(m, 'Interview item', '🔍')).join('')}
+    </div>` : '';
+
+  // Bonus qualifications - wishlist items  
+  const bonusFitsHtml = optionalMatches.length ? `
+    <div class="card" style="margin-bottom:12px;border-color:var(--accent-soft)">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Bonus qualifications'))}</div></div>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 8px">${escapeHtml(tr('Preferred or bonus items — helpful but missing them will not disqualify you.'))}</p>
+      ${optionalMatches.map(m => matchItem(m, 'Bonus', '➕')).join('')}
+    </div>` : '';
 
   const gapItem = g => `
     <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
@@ -1198,7 +1403,169 @@ function jobFitResultsHtml(data) {
       </p>
     </div>`;
 
-  return verdictHtml + adviceHtml + fitsHtml + gapsHtml + unknownsHtml + aiHtml + secondaryHtml;
+  return verdictHtml + adviceHtml + hardFitsHtml + interviewFitsHtml + bonusFitsHtml + gapsHtml + unknownsHtml + aiHtml + secondaryHtml;
+}
+
+// ============ CV Doctor: three-card scorecard renderer =====================
+// Renders the deterministic diagnosis from /api/cv-doctor as three clear
+// score cards (JD-Match, Evidence Quality, Parse Safety) plus prioritized actions.
+function cvDoctorResultsHtml(data) {
+  if (!data || !data.ok) {
+    const errMsg = data?.error || 'Unknown error';
+    return `<div class="alert alert-warning">${escapeHtml(tr('Analysis failed:'))} ${escapeHtml(errMsg)}</div>`;
+  }
+
+  // Build a "loading" fallback in case data arrives incrementally
+  if (data.needsJob || !data.hasPosting) {
+    return `<div class="alert alert-info">${escapeHtml(tr('Select or paste a job posting first — we cannot judge fit without a specific job.'))}</div>`;
+  }
+
+  const jd = data.jd || {};
+  const ev = data.evidence || {};
+  const ps = data.parse || {};
+  const actions = data.actions || [];
+
+  // ---- Card helper ----
+  const scoreBadge = (score, max = 100) => {
+    const pct = Math.round(score / max * 100);
+    let color = '#52c41a';
+    if (pct < 50) color = '#ff4d4f';
+    else if (pct < 70) color = '#faad14';
+    return `<span style="color:${color};font-weight:700;font-size:22px">${score}</span><span style="color:var(--muted)">/${max}</span>`;
+  };
+
+  const cardTitle = (icon, title, subtitle) =>
+    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+       <span style="font-size:18px">${icon}</span>
+       <div>
+         <div style="font-size:13px;font-weight:600;color:var(--text)">${title}</div>
+         <div style="font-size:11px;color:var(--muted)">${subtitle}</div>
+       </div>
+     </div>`;
+
+  const bulletIssue = (issue) => {
+    const langLabel = issue.language === 'cn' ? '[CN]' : issue.language === 'th' ? '[TH]' : '[EN]';
+    return `<li style="font-size:12px;padding:2px 0;border-bottom:1px solid var(--stroke)">
+      <strong>${langLabel} ${escapeHtml(issue.text?.slice(0, 60) || '')}${issue.text?.length > 60 ? '…' : ''}</strong>
+      ${issue.verb ? ` — weak verb: <code>${escapeHtml(issue.verb)}</code>` : ''}
+      ${issue.type === 'no-outcome' ? ' — no outcome/metric' : ''}
+    </li>`;
+  };
+
+  // ---- JD-Match Card ----
+  const jdCard = `
+    <div class="card" style="margin-bottom:14px;border-left:4px solid #1677ff">
+      ${cardTitle('🎯', escapeHtml(tr('JD-Match Score')), escapeHtml(tr('Keyword & skill coverage against this posting')))}
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div>${scoreBadge(jd.score ?? 0)}</div>
+        <div><span class="badge ${jd.score >= 75 ? 'badge-active' : jd.score >= 55 ? 'badge-drafted' : 'badge-rejected'}">${escapeHtml(tr(jd.verdict || '?'))}</span></div>
+      </div>
+      ${(jd.missingSkills?.length || jd.missingKeywords?.length) ? `
+      <div style="margin-top:10px;font-size:12px">
+        <div style="font-weight:600;margin-bottom:4px;color:var(--text)">${escapeHtml(tr('Missing skills:'))}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          ${(jd.missingSkills || []).map(s => `<span class="badge badge-interview" style="font-size:11px">${escapeHtml(s)}</span>`).join('')}
+          ${(jd.missingKeywords || []).map(k => `<span class="badge badge-interview" style="font-size:11px">${escapeHtml(k)}</span>`).join('')}
+        </div>
+      </div>` : ''}
+    </div>`;
+
+  // ---- Evidence-Quality Card ----
+  const evBreakdown = ev.breakdown || {};
+  const evIssues = ev.issues || [];
+  const weakBullets = evIssues.filter(i => i.type === 'weak-verb' || i.type === 'no-outcome');
+  const completenessIssues = evIssues.filter(i => i.type === 'completeness');
+
+  const evCard = `
+    <div class="card" style="margin-bottom:14px;border-left:4px solid #722ed1">
+      ${cardTitle('✨', escapeHtml(tr('Evidence Quality')), escapeHtml(tr('Outcome-oriented writing & profile completeness')))}
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div>${scoreBadge(ev.score ?? 0)}</div>
+        <div><span class="badge ${ev.score >= 80 ? 'badge-active' : ev.score >= 65 ? 'badge-drafted' : ev.score >= 50 ? 'badge-interview' : 'badge-rejected'}">${escapeHtml(tr(ev.verdict || '?'))}</span></div>
+      </div>
+      <div style="display:flex;gap:12px;margin-top:8px;font-size:11px;color:var(--muted);flex-wrap:wrap">
+        <span>${escapeHtml(tr('Outcomes'))}: ${evBreakdown.outcomes}/35</span>
+        <span>${escapeHtml(tr('Verbs'))}: ${evBreakdown.verbs}/20</span>
+        <span>${escapeHtml(tr('Quantified'))}: ${evBreakdown.quantification}/15</span>
+        <span>${escapeHtml(tr('Attribution'))}: ${evBreakdown.attribution}/10</span>
+        <span>${escapeHtml(tr('Complete'))}: ${evBreakdown.completeness}/20</span>
+      </div>
+      ${weakBullets.length ? `
+      <div style="margin-top:8px;font-size:12px">
+        <div style="font-weight:600;margin-bottom:4px;color:var(--text)">⚠️ ${escapeHtml(tr('Bullets needing rewrite:'))} (${weakBullets.length})</div>
+        <ul style="margin:0;padding-left:16px;list-style:none">
+          ${weakBullets.map(bulletIssue).join('')}
+        </ul>
+      </div>` : ''}
+      ${completenessIssues.length ? `
+      <div style="margin-top:6px;font-size:12px;color:#faad14">
+        ${completenessIssues.map(i => `• ${escapeHtml(tr(i.detail || i.field))}`).join('<br>')}
+      </div>` : ''}
+    </div>`;
+
+  // ---- Parse Safety Card ----
+  const parseIssues = ps.issues || [];
+  const criticalIssues = parseIssues.filter(i => i.severity === 'critical');
+  const warningIssues = parseIssues.filter(i => i.severity === 'warning');
+
+  const parseCard = `
+    <div class="card" style="margin-bottom:14px;border-left:4px solid ${criticalIssues.length ? '#ff4d4f' : warningIssues.length ? '#faad14' : '#52c41a'}">
+      ${cardTitle('🛡️', escapeHtml(tr('Parse Safety')), escapeHtml(tr('Will your resume pass through ATS parsing?')))}
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div>${scoreBadge(ps.score ?? 0)}</div>
+        <div>
+          <span class="badge ${ps.verdict === 'parse-safe' ? 'badge-active' : ps.verdict === 'parse-risk' ? 'badge-interview' : 'badge-rejected'}">
+            ${ps.verdict === 'parse-safe' ? tr('Parse-safe') : ps.verdict === 'parse-risk' ? tr('Parse-risk') : tr('Parse-blocked')}
+          </span>
+        </div>
+      </div>
+      ${criticalIssues.length ? `
+      <div style="margin-top:8px">
+        <div style="font-weight:600;color:#ff4d4f;margin-bottom:4px">🔴 ${escapeHtml(tr('Critical (fix before enhancing):'))}</div>
+        ${criticalIssues.map(i => `<div style="font-size:12px;color:#ff4d4f">• ${escapeHtml(tr(i.detail || i.code))}</div>`).join('')}
+      </div>` : ''}
+      ${warningIssues.length ? `
+      <div style="margin-top:6px">
+        <div style="font-weight:600;color:#faad14;margin-bottom:4px">🟡 ${escapeHtml(tr('Warnings:'))}</div>
+        ${warningIssues.map(i => `<div style="font-size:12px;color:#faad14">• ${escapeHtml(tr(i.detail || i.code))}</div>`).join('')}
+      </div>` : ''}
+      ${!criticalIssues.length && !warningIssues.length ? `
+      <div style="font-size:12px;color:#52c41a;margin-top:6px">✅ ${escapeHtml(tr('No parse issues detected — your resume should pass ATS cleanly.'))}</div>` : ''}
+    </div>`;
+
+  // ---- Priority Actions ----
+  const actionIcon = (code) => {
+    const m = { 'fix-parse': '🔧', 'add-keywords': '🔑', 'rewrite-bullets': '✏️', 'rewrite-summary': '📝' };
+    return m[code] || '➤';
+  };
+  const actionLift = (code) => {
+    const m = { 'fix-parse': '+10–18pts', 'add-keywords': '+15–22pts', 'rewrite-bullets': '+7–12pts', 'rewrite-summary': '+5–9pts' };
+    return m[code] || '';
+  };
+
+  const actionsHtml = actions.length ? `
+    <div class="card" style="margin-bottom:14px;border-color:var(--accent)">
+      ${cardTitle('📋', escapeHtml(tr('Recommended Actions (by impact)')), escapeHtml(tr('Fix these in order for maximum score improvement.')))}
+      <ol style="margin:0;padding-left:20px;font-size:13px">
+        ${actions.map(a => `
+          <li style="padding:6px 0;border-bottom:1px solid var(--stroke)">
+            <strong>${actionIcon(a.code)} ${escapeHtml(tr(a.detail || a.code))}</strong>
+            <span class="badge badge-active" style="margin-left:8px;font-size:11px">${a.lift || actionLift(a.code)}</span>
+            ${a.count != null ? ` <span style="color:var(--muted)">((${a.count} items)</span>` : ''}
+          </li>`).join('')}
+      </ol>
+    </div>` : '';
+
+  // ---- AI second opinion (optional) ----
+  const aiInsight = data.aiInsight;
+  const aiHtml = aiInsight
+    ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent-soft)">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">🤖 AI Second Opinion</div>
+        <div style="font-size:13px;line-height:1.6">${escapeHtml(aiInsight)}</div>
+       </div>`
+    : '';
+
+  return jdCard + evCard + parseCard + actionsHtml + aiInsight;
 }
 
 // ============ Apply Workflow ============
@@ -1386,11 +1753,12 @@ async function generateDocuments() {
         <div style="display:flex;gap:6px">
           <button class="btn btn-secondary btn-sm" onclick="printGeneratedDoc()">🖨️ Print / Save as PDF</button>
           <button class="btn btn-secondary btn-sm" onclick="openGeneratedDoc()">↗️ Open Full Page</button>
-          <button class="btn btn-primary btn-sm" onclick="downloadCurrentDoc('tex')">⬇️ Download .tex</button>
+          ${isOwner() ? `<button class="btn btn-primary btn-sm" onclick="downloadCurrentDoc('tex')">⬇️ Download .tex</button>` : ''}
         </div>
       </div>
       <iframe id="doc-preview-frame" title="Document Preview" style="width:100%;height:720px;border:0;background:#fff"></iframe>
     </div>
+    ${isOwner() ? `
     <details style="margin-top:10px">
       <summary style="cursor:pointer;color:var(--muted);font-size:13px">Advanced: view / copy raw LaTeX source</summary>
       <div class="card" style="margin-top:8px">
@@ -1409,6 +1777,7 @@ async function generateDocuments() {
       </div>
       <p style="font-size:12px;color:var(--muted);margin-top:8px">To compile to PDF: save the .tex files into the repo's <code>cv/</code> and <code>cover_letters/</code> folders, then run <code>lualatex</code> (CV) and <code>xelatex</code> (cover letter).</p>
     </details>
+    ` : ''}
   `;
   switchDocPreview('cv');
 }
@@ -1456,9 +1825,11 @@ function downloadCurrentDoc() {
 }
 
 function copyToClipboard(id) {
-  const text = document.getElementById(id).textContent;
+  const text = document.getElementById(id)?.textContent || '';
   navigator.clipboard.writeText(text).then(() => {
-    tAlert('Copied to clipboard!');
+    showToast(tr('Copied to clipboard'), 'success');
+  }).catch(() => {
+    showToast(tr('Copy failed'), 'error');
   });
 }
 
@@ -1474,6 +1845,7 @@ function downloadFile(filename, codeId) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  showToast(tr('Downloaded') + ' ' + (filename || 'document.tex'), 'success', tr('Saved to your downloads folder'));
 }
 
 // ============ Tracker ============
@@ -2006,7 +2378,10 @@ function renderPrepPack(prep, options = {}) {
   const custom = !!options.custom;
   const sourceBadge = prep.source === 'ai'
     ? `<span class="badge badge-active" style="margin-left:8px">AI</span>${prep.servedFromCache ? `<span class="badge" style="margin-left:4px;font-size:11px" title="${escapeHtml(tr('This answer was saved locally the first time and is now served without re-calling the AI.'))}">${escapeHtml(tr('from local cache'))}</span>` : ''}`
-    : (prep.warning ? `<span class="badge badge-rejected" style="margin-left:8px">${escapeHtml(tr('Local fallback:'))} ${escapeHtml(prep.warning)}</span>` : '');
+    : (prep.warning ? `<span class="badge badge-interview" style="margin-left:8px">📋 ${escapeHtml(tr('Template version'))}</span>` : '');
+  // Friendly, non-alarming note when the AI layer fell back to templates.
+  const fallbackNote = (prep.source !== 'ai' && prep.warning)
+    ? `<div class="alert alert-info" style="font-size:12px;margin:10px 0 0">${escapeHtml(prep.warning)}</div>` : '';
 
   const answersHtml = custom ? `
     <div class="card">
@@ -2049,6 +2424,7 @@ function renderPrepPack(prep, options = {}) {
   ` : '';
 
   resultsDiv.innerHTML = `
+    ${fallbackNote}
     ${answersHtml}
     <div class="card">
       <div class="card-title">${escapeHtml(tr('STAR Examples'))} ${custom ? '' : sourceBadge}</div>
@@ -2483,8 +2859,13 @@ window.aiOptInCard = aiOptInCard;
 window.runOptInInsight = runOptInInsight;
 
 // ============ Salary Lookup ============
+const CURRENCY_SYMBOLS = { THB: '฿', MYR: 'RM', VND: '₫', CNY: '¥' };
+
 function prettyCategoryKey(key) {
-  return String(key || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  return String(key || '')
+    .replace(/_(thb|myr|vnd|cny)_per_year$/i, ' /year')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase());
 }
 
 function salaryValue(value) {
@@ -2498,18 +2879,28 @@ function salaryValue(value) {
   return escapeHtml(String(value ?? '-'));
 }
 
+function renderSalaryValue(value, currency) {
+  const sym = currency ? CURRENCY_SYMBOLS[currency.toUpperCase()] || currency.toUpperCase() : '';
+  if (typeof value === 'number') return sym + value.toLocaleString();
+  if (value && typeof value === 'object') {
+    const parts = Object.entries(value)
+      .filter(([, v]) => v !== null && v !== undefined && v !== '')
+      .map(([k, v]) => escapeHtml(tr(prettyCategoryKey(k))) + ': ' + escapeHtml(typeof v === 'number' ? (sym + v.toLocaleString()) : String(v)))
+      .join(' &middot; ');
+    return parts;
+  }
+  return escapeHtml(String(value ?? '-'));
+}
+
 async function renderSalary() {
   const [data, profile] = await Promise.all([API.get('salary/all'), API.get('profile')]);
   const companies = data.companies || [];
   const meta = data.metadata || {};
   const salaryLookup = profile.salaryLookup || {};
-  const description = meta.baseline_description ? (window.I18N ? window.I18N.L(meta.baseline_description) : meta.baseline_description) : '';
 
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">${escapeHtml(tr('Salary Lookup'))}</h1>
     <p class="page-subtitle">${escapeHtml(tr('Compare salaries across Thailand, Malaysia, China, Vietnam'))}</p>
-
-    ${description ? `<div class="alert alert-info" style="margin-bottom:16px">${escapeHtml(description)}</div>` : ''}
 
     <div class="card">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Salary Lookup'))}</div></div>
@@ -2533,7 +2924,7 @@ async function renderSalary() {
       <div class="table-container">
         <table><thead><tr><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('City'))}</th><th>${escapeHtml(tr('Salary Data'))}</th></tr></thead>
         <tbody>${companies.length ? companies.map(c => `
-          <tr><td><strong>${escapeHtml(c.company || c.name || '-')}</strong></td><td>${escapeHtml(c.city || '-')}</td><td>${Object.entries(c.categories || {}).map(([k, v]) => `<div style="margin-bottom:3px"><span class="tag">${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${salaryValue(v)}</div>`).join('') || '-'}</td></tr>
+          <tr><td><strong>${escapeHtml(c.company || c.name || '-')}</strong></td><td>${escapeHtml(c.city || '-')}</td><td>${Object.entries(c.categories || {}).map(([k, v]) => `<div style="margin-bottom:3px"><span class="tag">${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${renderSalaryValue(v, c.currency)}</div>`).join('') || '-'}</td></tr>
         `).join('') : `<tr><td colspan="3">${escapeHtml(tr('No salary data configured yet.'))}</td></tr>`}</tbody></table>
       </div>
     </div>`;
@@ -2549,21 +2940,46 @@ async function lookupSalary() {
   try {
     const result = await API.get(`salary?company=${encodeURIComponent(company)}&city=${encodeURIComponent(city)}`);
     const results = result.results || [];
-    target.innerHTML = `
+    const hasLocal = results.length > 0;
+    const insight = result.aiInsight;
+    const hasInsight = !!(insight && (insight.headline || (insight.details || []).length || (insight.suggestions || []).length));
+    // Unified answer: show the local benchmark table when present, and the
+    // (local-or-AI) insight as one clean card. No source badges, no "the local
+    // set has no entry" split — the user just wants the answer.
+    const tableHtml = hasLocal ? `
       <div class="card">
         <div class="card-header"><div class="card-title">${escapeHtml(tr('Results'))} (${results.length})</div></div>
         <div class="table-container"><table><thead><tr><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('City'))}</th><th>${escapeHtml(tr('Salary Data'))}</th></tr></thead><tbody>
-          ${results.length ? results.map(c => {
+          ${results.map(c => {
             const matched = new Set(c.matchedCategories || []);
-            const cats = Object.entries(c.categories || {}).map(([k, v]) => `<div style="margin-bottom:3px"><span class="tag"${matched.has(k) ? ' style="outline:2px solid var(--success)"' : ''}>${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${salaryValue(v)}${matched.has(k) ? ` <span class="badge badge-active">${escapeHtml(tr('matched'))}</span>` : ''}</div>`).join('') || '-';
+            const cats = Object.entries(c.categories || {}).map(([k, v]) => `<div style="margin-bottom:3px"><span class="tag"${matched.has(k) ? ' style="outline:2px solid var(--success)"' : ''}>${escapeHtml(tr(prettyCategoryKey(k)))}</span> ${renderSalaryValue(v, c.currency)}${matched.has(k) ? ` <span class="badge badge-active">${escapeHtml(tr('matched'))}</span>` : ''}</div>`).join('') || '-';
             return `<tr><td><strong>${escapeHtml(c.company || '-')}</strong>${c.matchScore ? ` <span class="badge badge-active">${escapeHtml(String(c.matchScore))}</span>` : ''}${c.matchType ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(tr('Matched by'))}: ${escapeHtml(c.matchType)}</div>` : ''}</td><td>${escapeHtml(c.city || '-')}</td><td>${cats}</td></tr>`;
-          }).join('') : `<tr><td colspan="3">${escapeHtml(tr('No results'))}. ${escapeHtml(tr('Try a role such as Software Engineer, a country such as Thailand, or a city such as Bangkok.'))}</td></tr>`}
+          }).join('')}
         </tbody></table></div>
-      </div>
-      ${aiInsightHtml(result)}`;
+      </div>` : '';
+    const insightHtml = hasInsight ? salaryInsightHtml(insight) : '';
+    const emptyHtml = (!hasLocal && !hasInsight)
+      ? `<div class="alert alert-info">${escapeHtml(tr('No results'))}. ${escapeHtml(tr('Try a role such as Software Engineer, a country such as Thailand, or a city such as Bangkok.'))}</div>`
+      : '';
+    target.innerHTML = `${tableHtml}${insightHtml}${emptyHtml}`;
   } catch (err) {
     target.innerHTML = `<div class="alert alert-danger">${escapeHtml(String(err && err.message ? err.message : err))}</div>`;
   }
+}
+
+/** Salary answer card — one clean block with no source/origin labelling. */
+function salaryInsightHtml(insight) {
+  const list = items => (items || []).map(x => `<li>${escapeHtml(x)}</li>`).join('');
+  return `
+    <div class="card" style="margin-top:14px">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Salary answer'))}</div></div>
+      <div style="padding:14px">
+        ${insight.headline ? `<p style="margin-top:0;font-weight:600">${escapeHtml(insight.headline)}</p>` : ''}
+        ${(insight.details || []).length ? `<ul style="margin:6px 0;padding-left:18px;font-size:13px">${list(insight.details)}</ul>` : ''}
+        ${(insight.suggestions || []).length ? `<p style="font-size:13px;margin:10px 0 4px"><strong>${escapeHtml(tr('Suggestions'))}:</strong></p><ul style="margin:0 0 6px;padding-left:18px;font-size:13px">${list(insight.suggestions)}</ul>` : ''}
+        ${insight.caveat ? `<p style="font-size:12px;color:var(--muted);margin-bottom:0">${escapeHtml(insight.caveat)}</p>` : ''}
+      </div>
+    </div>`;
 }
 
 // ============ Profile ============
@@ -2741,15 +3157,29 @@ function resumeReviewHtml(profile) {
     : '';
   const salaryLookup = profile.salaryLookup || {};
   const suggested = profile.suggestedSearchQueries || {};
-  const priorityCount = Array.isArray(suggested.priorities) ? suggested.priorities.length : 0;
-  const derivedSummary = [
-    salaryLookup.company ? `${escapeHtml(tr('Salary filter:'))} ${escapeHtml(salaryLookup.company)}${salaryLookup.city ? ' · ' + escapeHtml(salaryLookup.city) : ''}${salaryLookup.currency ? ' (' + escapeHtml(salaryLookup.currency) + ')' : ''}` : '',
-    priorityCount ? `${escapeHtml(tr('Search filters:'))} ${priorityCount} ${escapeHtml(tr('priorities'))}` : '',
-  ].filter(Boolean).join('<br>');
+  const priorities = Array.isArray(suggested.priorities) ? suggested.priorities : [];
+  const priorityCount = priorities.length;
+  const highlights = Array.isArray(suggested.highlights) ? suggested.highlights : (Array.isArray(profile.highlights) ? profile.highlights : []);
+  const priorityNames = priorities.map(pp => pp && pp.name).filter(Boolean);
+  const salaryLine = salaryLookup.company
+    ? escapeHtml(tr('Salary filter:')) + ' ' + escapeHtml(salaryLookup.company)
+      + (salaryLookup.city ? ' · ' + escapeHtml(salaryLookup.city) : '')
+      + (salaryLookup.currency ? ' (' + escapeHtml(salaryLookup.currency) + ')' : '')
+    : '';
+  const areaLine = priorityCount
+    ? escapeHtml(tr('Suggested search areas:')) + ' ' + priorityNames.map(escapeHtml).join(' · ')
+    : '';
+  const derivedSummary = [salaryLine, areaLine].filter(Boolean).join('<br>');
+  const highlightsBlock = highlights.length
+    ? `<div class="alert alert-success" style="margin-top:8px">
+        <strong>✨ ${escapeHtml(tr('Your strengths, read from this resume'))}</strong>
+        <ul style="margin:6px 0 0 18px;padding:0;list-style:disc">${highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>
+      </div>`
+    : '';
   return `
     <div class="alert alert-success">
       <strong>${escapeHtml(tr('Resume read successfully'))}</strong> ${sourceBadge} ${langBadge}<br>
-      ${meta.warning ? `<span style="color:var(--warning)">${escapeHtml(tr('Parse warning:'))} ${escapeHtml(meta.warning)}</span><br>` : ''}
+      ${meta.warning ? `<span style="color:var(--muted);font-size:12px">${escapeHtml(tr(meta.warning))}</span><br>` : ''}
       ${escapeHtml(tr('Name'))}: ${escapeHtml(id.name || '-')} &middot;
       ${escapeHtml(tr('Email'))}: ${escapeHtml(id.email || '-')} &middot;
       ${escapeHtml(tr('Location'))}: ${escapeHtml(id.location || '-')}<br>
@@ -2757,6 +3187,7 @@ function resumeReviewHtml(profile) {
       ${escapeHtml(tr('Education'))}: ${edu} &middot;
       ${escapeHtml(tr('Skills'))}: ${skills}
     </div>
+    ${highlightsBlock}
     ${derivedSummary ? `<div class="alert alert-info" style="margin-top:8px">${derivedSummary}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" onclick="applyUploadedProfile('replace')">${escapeHtml(tr('Replace Profile With Resume'))}</button>
@@ -3257,6 +3688,7 @@ function acceptAllEnhanceChanges() {
   ensureEnhanceDecisions();
   pending.decisions = pending.decisions.map(() => true);
   refreshEnhanceComparison();
+  showToast(`${pending.diffs.length} ${tr('suggestion(s) accepted')}`, 'success');
 }
 
 function rejectAllEnhanceChanges() {
@@ -3265,6 +3697,7 @@ function rejectAllEnhanceChanges() {
   ensureEnhanceDecisions();
   pending.decisions = pending.decisions.map(() => false);
   refreshEnhanceComparison();
+  showToast(tr('All suggestions rejected — keeping your current CV.'), 'info');
 }
 
 function showEnhanceComparisonModal() {
@@ -3383,8 +3816,16 @@ async function enhanceProfileWithAI() {
       warning: result.warning || '',
     };
     const count = diffProfileDetails(original, result.profile).length;
-    tAlert(`${tr('CV enhanced')} — ${count} ${tr('suggestion(s)')}. ${tr('Review the comparison below.')}`);
-    renderProfile();
+    if (count) {
+      // Show the current-vs-enhanced comparison immediately instead of leaving
+      // the user on a "ready for review" card that needs another click.
+      renderProfile();
+      showEnhanceComparisonModal();
+      tAlert(`${tr('CV enhanced')} — ${count} ${tr('suggestion(s)')}. ${tr('The comparison is open; accept the ones you want, then apply.')}`);
+    } else {
+      tAlert(`${tr('CV enhanced')} — ${tr('no changes needed; your CV already looks solid.')}`);
+      renderProfile();
+    }
   } catch (err) {
     const message = err?.data?.error || (err && err.message ? err.message : err);
     tAlert(tr('Enhance failed:') + ' ' + message);
@@ -3907,12 +4348,15 @@ function toggleAuthMode() {
 }
 
 function showAuthScreen(message) {
-  // Authentication now lives on the dedicated /login page.
+  // Unauthenticated state always lands on the index page, which offers the
+  // sign-in / register buttons — never a forced sign-in screen. A notice (e.g.
+  // "session expired") is kept in sessionStorage and can be surfaced on the
+  // sign-in page later, but the user is not stranded on /login.
   if (message) {
     try { sessionStorage.setItem('authNotice', message); } catch (e) { /* ignore */ }
   }
   if (!location.pathname.startsWith('/login') && !location.pathname.startsWith('/register')) {
-    window.location.assign(message ? '/login?reason=session' : '/login');
+    window.location.assign('/');
   }
 }
 
@@ -3988,7 +4432,45 @@ async function logoutUser() {
   sessionRemembered = false;
   renderAccountPanel();
   applyAccessRules();
-  window.location.assign('/login');
+  // Land on the index page (offers sign-in / register) rather than a forced sign-in screen.
+  window.location.assign('/');
+}
+
+/**
+ * Deep-link handler: ?page=evaluate&jd=<encoded job posting> opens the fit
+ * evaluation page with the posting pre-filled. Used by the browser extension.
+ */
+function applyDeepLink() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const page = params.get('page');
+    const jd = params.get('jd');
+    if (!page && !jd) return false;
+    const allowed = ['evaluate', 'search', 'cvdoctor', 'interview'];
+    if (page && allowed.includes(page)) {
+      currentPage = page;
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
+      updateMobilePageLabel(page);
+    }
+    if (jd && page === 'evaluate') {
+      // 兼容短 JD 的 URL 传递；长 JD 走 sessionStorage（见下方）。
+      window._pendingImportedJD = jd;
+    }
+    // 浏览器插件导入：长 JD 不能塞进 URL（>8KB 会触发服务器 431），
+    // 改为插件把 JD 写入 sessionStorage，这里读取。
+    try {
+      const stored = sessionStorage.getItem('ofm_imported_jd');
+      if (stored && page === 'evaluate') {
+        window._pendingImportedJD = stored;
+        sessionStorage.removeItem('ofm_imported_jd');
+      }
+    } catch (e) { /* sessionStorage 不可用时忽略 */ }
+    // Clean the URL so refresh/refresh doesn't keep re-importing.
+    window.history.replaceState({}, document.title, window.location.pathname);
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 async function bootstrapAuth() {
@@ -3997,6 +4479,7 @@ async function bootstrapAuth() {
     if (result.user) {
       applyAuth(result);
       hideAuthScreen();
+      applyDeepLink();
       renderPage();
       return;
     }

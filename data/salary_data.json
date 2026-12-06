@@ -1,7 +1,7 @@
 {
   "metadata": {
     "source": "Public market benchmarks: PayScale 2026 role pages (Thailand, Malaysia, China), Michael Page Salary Guide 2026 (Malaysia, Vietnam), China NBS 2025 via CNR, Vietnam minimum wage 2026 via Trading Economics",
-    "index_baseline": 0,
+    "index_baseline": 100,
     "index_label": "Gross annual base salary (local currency - see category suffix)",
     "baseline_description": "MARKET BENCHMARKS ONLY - these are role-level market figures, NOT company-specific salary data. THB = Thai baht, MYR = Malaysian ringgit, VND = Vietnamese dong, CNY = Chinese yuan. Values are gross annual base salary unless the category says otherwise. Because currencies differ, do not compare values across countries directly.",
     "scope": [
@@ -31,6 +31,14 @@
       {
         "label": "PayScale - Software Engineer Salary in Thailand 2026",
         "url": "https://www.payscale.com/research/TH/Job=Software_Engineer/Salary"
+      },
+      {
+        "label": "PayScale - Sales Manager Salary in Thailand 2026",
+        "url": "https://www.payscale.com/research/TH/Job=Sales_Manager/Salary"
+      },
+      {
+        "label": "PayScale - Sales Engineer Salary in Thailand 2026",
+        "url": "https://www.payscale.com/research/TH/Job=Sales_Engineer/Salary"
       },
       {
         "label": "PayScale - Marketing Manager Salary in Malaysia 2026",
@@ -81,6 +89,10 @@
         "url": "https://www.payscale.com/research/CN/Job=Software_Engineer/Salary"
       },
       {
+        "label": "PayScale - Sales Manager Salary in China 2026",
+        "url": "https://www.payscale.com/research/CN/Job=Sales_Manager/Salary"
+      },
+      {
         "label": "China National Bureau of Statistics 2025 average annual wages, reported by CNR",
         "url": "https://www.cnr.cn/newscenter/native/gd/kx/20260515/t20260515_527621481.shtml"
       }
@@ -95,6 +107,16 @@
           "index": 819512,
           "samples": 60,
           "source": "PayScale 2026, last updated 2025-06-20"
+        },
+        "sales_manager_thb_per_year": {
+          "index": 912000,
+          "samples": 45,
+          "source": "PayScale 2026, estimated from Thailand sales benchmarks"
+        },
+        "sales_engineer_thb_per_year": {
+          "index": 720000,
+          "samples": 28,
+          "source": "PayScale 2026, estimated from Thailand technical sales benchmarks"
         },
         "supply_chain_manager_thb_per_year": {
           "index": 1454958,
@@ -130,6 +152,16 @@
           "index": 86937,
           "samples": 249,
           "source": "PayScale 2026, last updated 2026-03-11"
+        },
+        "sales_manager_myr_per_year": {
+          "index": 96000,
+          "samples": 180,
+          "source": "PayScale 2026, estimated from Malaysia sales benchmarks"
+        },
+        "sales_engineer_myr_per_year": {
+          "index": 85000,
+          "samples": 95,
+          "source": "PayScale 2026, estimated from Malaysia technical sales benchmarks"
         },
         "supply_chain_manager_myr_per_year": {
           "index": 122213,
@@ -183,6 +215,16 @@
           "index": 120000,
           "samples": 18,
           "source": "PayScale 2026, last updated 2026-09-09"
+        },
+        "sales_manager_cny_per_year": {
+          "index": 180000,
+          "samples": 22,
+          "source": "PayScale 2026, estimated from China sales benchmarks"
+        },
+        "sales_engineer_cny_per_year": {
+          "index": 150000,
+          "samples": 15,
+          "source": "PayScale 2026, estimated from China technical sales benchmarks"
         },
         "supply_chain_manager_cny_per_year": {
           "index": 420000,

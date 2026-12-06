@@ -33,11 +33,48 @@ function cleanRole(title) {
 /** Extract the criteria we can trust from a profile. */
 function buildCriteria(profile) {
   const p = profile || {};
+  // Candidate's own name — guard so a name the parser leaked into roles never
+  // becomes a search keyword. Strip any contact suffix the parser appended
+  // (e.g. "Edward 赖建方性别： 男" -> "Edward 赖建方").
+  const rawName = String((p.identity && p.identity.name) || '').trim();
+  const name = rawName.split(/性别|年龄|民族|籍贯|学历|学位/)[0].trim();
+  const nameTokens = name.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+  const isNameLike = (s) => {
+    if (!nameTokens.length) return false;
+    const toks = String(s).toLowerCase().split(/\s+/).filter(Boolean);
+    const overlap = toks.filter(t => nameTokens.includes(t)).length;
+    return overlap >= nameTokens.length && toks.length <= nameTokens.length + 1;
+  };
+  // Resume-parser section labels that may have leaked into roles/titles.
+  const LABEL_RE = /(职位名称|职位|职务|性别|年龄|民族|籍贯|学历|学位|毕业院校)\s*[:：]\s*/g;
   const roles = [];
+  // Resume-header junk that a parser may glue onto a line ("NAME | PROFESSIONAL RESUME").
+  const RESUME_HEADER_RE = /\s*[|]\s*.*professional\s*resume/i;
+  // A capability label fragment split on "&" ("Key Account &", "& Business Development").
+  const roleSuffixRe = /\b(manager|managers|specialist|specialists|lead|leader|analyst|engineer|engineers|director|supervisor|coordinator|consultant|head|executive|officer|representative|associate)$/i;
   const pushRole = (value) => {
-    const role = cleanRole(value);
-    // Ignore malformed resume-parser output such as "spanning international trade, fruit"
-    if (role && !/spanning|fruit|senior spanning|lead spanning/i.test(role)) roles.push(role);
+    let role = String(value || '').trim();
+    if (!role) return;
+    role = role.replace(LABEL_RE, '').trim();  // "职位名称： X" -> "X"
+    role = cleanRole(role);
+    if (!role) return;
+    if (/spanning|fruit/i.test(role)) return;   // known parser garbage
+    if (isNameLike(role)) return;               // a lone name is not a role
+    // Drop a resume header glued onto the title ("... | PROFESSIONAL RESUME").
+    role = role.replace(RESUME_HEADER_RE, '').trim();
+    if (!role) return;
+    // A name plus only resume-header junk ("EDWARD ... RESUME" / Senior/Lead variant)
+    // is not a job title.
+    const low = role.toLowerCase();
+    const hasNameToken = nameTokens.some(t => low.includes(t)) && low.includes('resume');
+    if (hasNameToken && nameTokens.length >= 2 &&
+        nameTokens.filter(t => low.includes(t)).length === nameTokens.length) return;
+    // "&" fragments that are not a clean role: a term joined with "&" whose
+    // boundary is bare, or that does not end in a job-title word, is a
+    // capability label (e.g. "Cost Control & Contract Negotiation").
+    if (/^[&\-/]|[&\-/]$/.test(role.trim())) return;
+    if (/&/.test(role) && !roleSuffixRe.test(role.trim())) return;
+    roles.push(role);
   };
   (p.searchConfig && p.searchConfig.roleTitles || []).forEach(pushRole);
   (p.experience || []).forEach(exp => pushRole(exp && exp.title));

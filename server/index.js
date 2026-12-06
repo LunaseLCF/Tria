@@ -10,6 +10,7 @@ require('./blob-sync').restoreSync();
 const auth = require('./auth');
 const store = require('./store');
 const neon = require('./neon');
+const jobProfile = require('./job-profile');
 const { sendResetEmail, mailConfig } = require('./mailer');
 const { ownerId } = auth.initAuth();
 
@@ -604,6 +605,7 @@ const LOCAL_TEXT = {
     cfPitfall2: 'Avoid listing responsibilities; focus on one clear story.',
     cfPitfall3: 'Rehearse the ending so the result lands in under 90 seconds.',
     enterQuestion: 'Enter at least one question.',
+    prepFallbackNote: 'The AI models are slow or rate-limited right now, so this pack was built from the built-in templates using your real profile. It is fully usable — you can retry the AI version later from the same button.',
   },
   th: {
     starKeyAchievement: 'ความสำเร็จหลัก', starProject: 'โปรเจกต์', starCompany: 'บริษัท', starProfessional: 'ผู้เชี่ยวชาญ',
@@ -670,6 +672,7 @@ const LOCAL_TEXT = {
     cfPitfall2: 'อย่าเพียงรายการความรับผิดชอบ ให้เน้นเรื่องราวเดียวที่ชัดเจน',
     cfPitfall3: 'ซ้อมตอนจบให้ผลลัพธ์สั้นกว่า 90 วินาที',
     enterQuestion: 'ป้อนคำถามอย่างน้อยหนึ่งข้อ',
+    prepFallbackNote: 'โมเดล AI ช้าหรือถูกจำกัดอัตราใช้งานตอนนี้ จึงสร้างแพ็คนี้จากเทมเพลตในเครื่องโดยใช้ข้อมูลโปรไฟล์จริงของคุณ ยังใช้งานได้ตามปกติ และลองใช้เวอร์ชัน AI ซ้ำได้จากปุ่มเดิมภายหลัง',
   },
   cn: {
     starKeyAchievement: '关键成就', starProject: '项目', starCompany: '公司', starProfessional: '专业人士',
@@ -736,6 +739,7 @@ const LOCAL_TEXT = {
     cfPitfall2: '不要只罗列职责，聚焦一个清晰的故事。',
     cfPitfall3: '演练结尾，让结果在 90 秒内讲完。',
     enterQuestion: '请至少输入一个问题。',
+    prepFallbackNote: 'AI 模型当前较慢或触发限流，已根据你的真实档案用内置模板生成这份资料包。内容可正常使用，稍后可从同一按钮重试 AI 版本。',
   },
 };
 
@@ -806,7 +810,7 @@ async function aiInterviewPrep(profile, company, role, posting, language) {
   const prompt = `Candidate profile (JSON):\n${compactProfileFacts(profile)}\n\nInterviewing company: ${company}\nRole: ${role}\nJob posting:\n${posting || '(not provided)'}\n\nCreate a practical prep pack: 3-4 STAR examples from the candidate's REAL experience, each written as a complete situation/task/action/result narrative (never instructions like "describe what you did"), 8-12 likely interview questions each with a full exampleAnswer the candidate can adapt, 4-6 talking points each with a concrete example from the profile, and 5-8 thoughtful questions to ask the interviewer each with an example of why it is worth asking. Return only JSON.\n\n${directive}`;
   let text;
   try {
-    text = await callLLM(prompt, system, { maxTokens: 5000 });
+    text = await callLLM(prompt, system, { maxTokens: 5000, timeout: 90000 });
   } catch (e) {
     if (!/contentFilter|1301|HTTP 400/i.test(e.message)) throw e;
     // Some providers flag long personal-history prompts. Retry with a shorter,
@@ -819,7 +823,7 @@ async function aiInterviewPrep(profile, company, role, posting, language) {
       targetRoles: profile.careerGoals?.targetRoles || [],
     });
     const neutralPrompt = `Write neutral professional interview preparation content in JSON format. Candidate: ${shortFacts}. Role: ${role} at ${company}. Job posting: ${posting || 'not provided'}. Every item needs a concrete worked example. Keys: starExamples (array of objects with title, situation, task, action, result — full stories), likelyQuestions (array of objects with question and exampleAnswer), talkingPoints (array of objects with point and example), questionsToAsk (array of objects with question and example). Return only JSON. ${directive}`;
-    text = await callLLM(neutralPrompt, 'You are a helpful assistant. Return JSON only. ' + directive, { maxTokens: 4000 });
+    text = await callLLM(neutralPrompt, 'You are a helpful assistant. Return JSON only. ' + directive, { maxTokens: 4000, timeout: 90000 });
   }
   const data = parseLLMJson(text);
   const stars = Array.isArray(data.starExamples) ? data.starExamples.map(s => ({
@@ -922,7 +926,7 @@ async function aiCustomInterviewPrep(profile, questions, company, role, language
 
   let text;
   try {
-    text = await callLLM(prompt, system, { maxTokens: 6000 });
+    text = await callLLM(prompt, system, { maxTokens: 6000, timeout: 90000 });
   } catch (e) {
     if (!/contentFilter|1301|HTTP 400/i.test(e.message)) throw e;
     const shortFacts = JSON.stringify({
@@ -1205,10 +1209,24 @@ function deriveCareerFilters(profile, resumeText = '') {
   const goals = p.careerGoals || {};
   const experience = Array.isArray(p.experience) ? p.experience : [];
 
+  const nameTokens = String(identity.name || '').toLowerCase().split(/\s+/).filter(t => t.length > 2);
+  // A resume header glued onto a line ("EDWARD ... | PROFESSIONAL RESUME") or a
+  // leaked personal name must never become a search role.
+  const cleanTitle = (title) => {
+    let s = String(title || '').trim();
+    if (!s) return '';
+    s = s.replace(/\s*[|].*$/i, '').trim(); // drop "| PROFESSIONAL RESUME" tail
+    if (!s || /\b(resume|curriculum|vitae)\b/i.test(s)) return '';
+    if (nameTokens.length >= 2) {
+      const low = s.toLowerCase();
+      if (nameTokens.every(t => low.includes(t))) return ''; // essentially the name
+    }
+    return s;
+  };
   const roleTitles = uniqueStrings([
     ...(Array.isArray(goals.targetRoles) ? goals.targetRoles : []),
     ...experience.map(exp => exp && exp.title),
-  ], 10);
+  ].map(cleanTitle).filter(Boolean), 10);
   const keySkills = uniqueStrings([
     ...(Array.isArray(skills.primary) ? skills.primary : []),
     ...(Array.isArray(skills.secondary) ? skills.secondary : []),
@@ -1223,16 +1241,43 @@ function deriveCareerFilters(profile, resumeText = '') {
   const portals = Array.isArray(p.searchConfig?.portals) ? p.searchConfig.portals : [];
   const searchConfig = { roleTitles, keySkills, targetCompanies, locations, portals };
 
-  const primaryRole = roleTitles[0] || keySkills[0] || '';
-  const websearch = uniqueStrings(roleTitles.slice(0, 3).map(role =>
-    [role, keySkills.slice(0, 3).join(' '), locations[0]].filter(Boolean).join(' ')
-  ), 6);
-  const priorities = primaryRole ? [normalizePriority({
-    id: 'cv_' + Date.now().toString(36),
-    name: primaryRole,
-    terms: uniqueStrings([...roleTitles.slice(0, 4), ...keySkills.slice(0, 10)], 14),
-    websearch,
-  })] : [];
+  // ---- Cluster roles into functional-domain priorities (marketing /
+  // management / programming / …) instead of collapsing to roleTitles[0]. ----
+  const domainTitles = {}; // key -> Set of role titles
+  const addDomainTitle = (key, title) => {
+    const t = cleanTitle(title);
+    if (!t) return;
+    (domainTitles[key] = domainTitles[key] || new Set()).add(t);
+  };
+  experience.forEach(exp => {
+    const title = exp && exp.title;
+    domainsForTitle(title).forEach(k => addDomainTitle(k, title));
+  });
+  (Array.isArray(goals.targetRoles) ? goals.targetRoles : []).forEach(r =>
+    domainsForTitle(r).forEach(k => addDomainTitle(k, r)));
+
+  // Rank domains by evidence; a multi-discipline CV keeps up to 6 priorities.
+  const domainOrder = Object.keys(domainTitles)
+    .sort((a, b) => domainTitles[b].size - domainTitles[a].size);
+  const activeDomains = domainOrder.slice(0, 6);
+
+  const priorities = activeDomains.map((key, i) => {
+    const label = domainLabel(key);
+    const terms = uniqueStrings([...(domainTitles[key] || [])].map(String), 10);
+    const websearch = uniqueStrings([
+      [label, keySkills.slice(0, 2).join(' '), locations[0]].filter(Boolean).join(' '),
+      [terms[0] || label, locations[0]].filter(Boolean).join(' '),
+    ], 4);
+    return normalizePriority({
+      id: 'cv_' + i + '_' + Date.now().toString(36),
+      name: label,
+      terms,
+      websearch,
+    });
+  });
+
+  const primaryRole = priorities.length ? priorities[0].name : roleTitles[0] || '';
+  const highlights = extractHighlights(p, activeDomains, roleTitles, keySkills);
 
   const salaryLookup = {
     company: primaryRole,
@@ -1244,12 +1289,163 @@ function deriveCareerFilters(profile, resumeText = '') {
   return {
     searchConfig,
     salaryLookup,
+    highlights,
     searchQueries: {
       priorities,
+      highlights,
       locationFilter: { areas: locations.slice(0, 5), borderline: [], tooFar: [] },
       languageFilter: {},
     },
   };
+}
+
+/**
+ * Functional-domain taxonomy for clustering a multi-discipline CV into one
+ * search priority per domain. A title may match several domains (a compound
+ * background legitimately shows up in each).
+ */
+// NOTE: English keyword groups use a leading \b only (word START boundary) and
+// deliberately NO trailing \b, because several keywords are truncated word
+// stems (programm→programmer, warehous→warehouse, financ→financial,
+// coordinat→coordination, logistic→logistics, merchandis→merchandise). A
+// trailing \b would fail to match the full word and silently drop whole
+// functional domains from the candidate's search priorities.
+const DOMAIN_RULES = [
+  { key: 'marketing', label: 'Marketing & Brand', re: /\b(marketing|market|brand|social media|seo|sem|content|copywriting|exhibition|digital)|营销|市场|品牌|推广|新媒体/i },
+  { key: 'sales', label: 'Sales & Business Development', re: /\b(sales|account|key account|customer|business development|b2b|trading)|销售|商务|客户|外贸|贸易/i },
+  { key: 'supply-chain', label: 'Supply Chain & Logistics', re: /\b(supply chain|logistic|import|export|trade|sourcing|procurement|freight|customs|merchandis|warehouse)|供应链|物流|进出口|采购|报关|仓储/i },
+  { key: 'engineering', label: 'Engineering & IT', re: /\b(programm|software|developer|engineer|data|debug|database|warehous|system|devops)|编程|程序|开发|工程|数据|系统|代码/i },
+  { key: 'management', label: 'Management & Leadership', re: /\b(manager|management|team lead|leadership|director|head of|supervisor|coordinat|executive)|管理|主管|总监|负责人|领导|团队/i },
+  { key: 'finance', label: 'Finance & Cost', re: /\b(finance|financ|accounting|audit|cost control|budget|controller|cost management)|财务|会计|审计|成本/i },
+  { key: 'operations', label: 'Operations & Project', re: /\b(operations|operation|project management|quality control|process|planning)|运营|项目|质量|流程/i },
+];
+
+/** Every domain key a role title belongs to (a title may span domains). */
+function domainsForTitle(title) {
+  const low = String(title || '').toLowerCase();
+  if (!low) return [];
+  return DOMAIN_RULES.filter(r => r.re.test(low)).map(r => r.key);
+}
+
+/** Map a domain key to its human label (falls back to the key itself). */
+function domainLabel(key) {
+  return (DOMAIN_RULES.find(r => r.key === key) || {}).label || key;
+}
+
+/** Distilled, human-readable strengths drawn strictly from the CV facts. */
+function extractHighlights(profile, domains, roleTitles, keySkills) {
+  const out = [];
+  const p = profile || {};
+  const experience = Array.isArray(p.experience) ? p.experience : [];
+  const goals = p.careerGoals || {};
+
+  // Years of experience (earliest start -> now).
+  const starts = experience
+    .map(e => e && e.start)
+    .filter(Boolean)
+    .map(s => {
+      const m = String(s).match(/(19|20)\d{2}/);
+      return m ? parseInt(m[0], 10) : null;
+    })
+    .filter(n => n && n >= 1990);
+  if (starts.length) {
+    const years = new Date().getFullYear() - Math.min(...starts);
+    if (years >= 2) out.push(`${years}+ years of hands-on experience`);
+  }
+
+  // Cross-domain breadth — the reason this person is versatile.
+  if (domains.length >= 3) {
+    out.push(`Cross-disciplinary background across ${domains.length} functional areas: ${domains.map(domainLabel).join(', ')}`);
+  } else if (domains.length === 2) {
+    out.push(`Dual-track experience in ${domains.map(domainLabel).join(' and ')}`);
+  }
+
+  // Management span.
+  if (domains.includes('management') && experience.some(e => /manager|director|lead|supervisor|管理|主管|总监|负责人/i.test(String(e.title || '')))) {
+    out.push('Demonstrated people & team management');
+  }
+
+  // Technical depth.
+  if (domains.includes('engineering')) {
+    const tech = keySkills.filter(s => /\b(program|code|java|python|sql|react|data|debug|c\+\+|c#|node|javascript|typescript)\b/i.test(s)).slice(0, 3);
+    out.push(tech.length ? `Technical skills: ${tech.join(', ')}` : 'Technical / programming capability');
+  }
+
+  // Trade & cross-border (a strong differentiator).
+  if (domains.includes('supply-chain') || domains.includes('sales')) {
+    out.push('Cross-border trade & logistics exposure (import/export, supplier & customer management)');
+  }
+
+  // Target roles the candidate explicitly wants.
+  if (Array.isArray(goals.targetRoles) && goals.targetRoles.length) {
+    out.push(`Targeting: ${goals.targetRoles.slice(0, 4).join(', ')}`);
+  }
+
+  // Quantified achievements from bullets.
+  const metrics = [];
+  experience.forEach(e => (Array.isArray(e.bullets) ? e.bullets : []).forEach(b => {
+    if (/\d/.test(String(b)) && /%|万|k\b|\$|budget|cost|revenue|lead|launch|increase|reduc/i.test(String(b))) {
+      metrics.push(String(b).slice(0, 120));
+    }
+  }));
+  if (uniqueStrings(metrics, 3).length) out.push(`Quantified impact on record`);
+
+  return out;
+}
+
+/**
+ * Distill human-readable "insights" from the full CV: the functional domains
+ * the candidate spans (marketing / management / programming / trade / …) and
+ * their strongest, distilled points. Surfaced to the Job Search page so the
+ * candidate sees the system read their multi-discipline background — not a
+ * single collapsed role.
+ */
+function deriveCareerInsights(profile) {
+  const p = profile || {};
+  const experience = Array.isArray(p.experience) ? p.experience : [];
+  const goals = p.careerGoals || {};
+  const skills = p.skills || {};
+  const identity = p.identity || {};
+  const nameTokens = String(identity.name || '').toLowerCase().split(/\s+/).filter(t => t.length > 2);
+  const cleanTitle = (title) => {
+    let s = String(title || '').trim();
+    if (!s) return '';
+    s = s.replace(/\s*[|].*$/i, '').trim();
+    if (!s || /\b(resume|curriculum|vitae)\b/i.test(s)) return '';
+    if (nameTokens.length >= 2 && nameTokens.every(t => s.toLowerCase().includes(t))) return '';
+    return s;
+  };
+  const domainTitles = {};
+  const addDomainTitle = (key, title) => {
+    const t = cleanTitle(title);
+    if (!t) return;
+    (domainTitles[key] = domainTitles[key] || new Set()).add(t);
+  };
+  experience.forEach(exp => domainsForTitle(exp && exp.title).forEach(k => addDomainTitle(k, exp.title)));
+  (Array.isArray(goals.targetRoles) ? goals.targetRoles : []).forEach(r =>
+    domainsForTitle(r).forEach(k => addDomainTitle(k, r)));
+  const domainOrder = Object.keys(domainTitles).sort((a, b) => domainTitles[b].size - domainTitles[a].size);
+  const activeDomains = domainOrder.slice(0, 6);
+
+  const roleTitles = uniqueStrings([
+    ...(Array.isArray(goals.targetRoles) ? goals.targetRoles : []),
+    ...experience.map(exp => exp && exp.title),
+  ].map(cleanTitle).filter(Boolean), 10);
+  const keySkills = uniqueStrings([
+    ...(Array.isArray(skills.primary) ? skills.primary : []),
+    ...(Array.isArray(skills.secondary) ? skills.secondary : []),
+    ...(Array.isArray(skills.domain) ? skills.domain : []),
+    ...(Array.isArray(skills.software) ? skills.software : []),
+  ], 16);
+  const highlights = extractHighlights(p, activeDomains, roleTitles, keySkills);
+
+  const domains = activeDomains.map(key => ({
+    key,
+    label: domainLabel(key),
+    roles: [...(domainTitles[key] || [])].map(String),
+  }));
+
+  return { domains, highlights };
 }
 
 function withCareerFilters(profile, resumeText = '') {
@@ -1420,7 +1616,14 @@ Keys: identity{name,email,phone,location,linkedin,github}, languages[], educatio
 function sendFile(res, filePath, contentType) {
   try {
     const content = fs.readFileSync(filePath);
-    res.writeHead(200, { 'Content-Type': contentType });
+    // HTML documents are reloaded frequently and must always be fresh, or a
+    // stale shell keeps running an old app.js that redirects unauthenticated
+    // visits to /login. Versioned assets (?v=…) are safe to cache aggressively.
+    const isHtml = /html/i.test(contentType || '');
+    const cacheControl = isHtml
+      ? 'no-store'
+      : 'public, max-age=31536000, immutable';
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': cacheControl });
     res.end(content);
   } catch (e) {
     res.writeHead(404);
@@ -1920,6 +2123,75 @@ api['POST /api/jobs/search'] = async (req, res, body) => {
   }
 };
 
+/**
+ * Ideal Job Profile: plain language -> structured search profile.
+ * Reuses the shared LLM config when available; falls back to deterministic
+ * extraction so the feature works with zero configuration.
+ */
+api['POST /api/job-profile/generate'] = async (req, res, body) => {
+  try {
+    const text = String((body && body.text) || '').trim();
+    if (!text) return sendJSON(res, 400, { ok: false, error: 'Please describe the job you are looking for.' });
+    if (text.length > 4000) return sendJSON(res, 400, { ok: false, error: 'Description is too long (max 4000 characters).' });
+
+    const language = String((body && body.language) || 'en');
+    let source = 'rules';
+    let profile = null;
+
+    // Fast, zero-cost rule extraction is the default. LLM refinement is opt-in
+    // via useLLM so rate limits or slow models never block the core feature.
+    if ((body && body.useLLM === true) && llmConfigured()) {
+      try {
+        const { system, user } = jobProfile.buildPrompt(text, language, body.useProfile ? readJSON(DATA_FILES.profile) : null);
+        const reply = await callLLM(user, system, { maxTokens: 1600, timeout: 25000 });
+        profile = jobProfile.normalizeProfile(parseLLMJson(reply));
+        source = 'llm';
+
+        // Guard: if the model produced nothing usable, fall back rather than
+        // returning an empty profile to the user.
+        if (!profile.roles.length && !profile.keywords.length && !profile.skills.length) {
+          profile = null;
+          source = 'rules';
+        }
+      } catch (e) {
+        console.error('job-profile LLM failed, using rules:', e.message);
+        profile = null;
+        source = 'rules';
+      }
+    }
+
+    if (!profile) profile = jobProfile.deterministicProfile(text, language);
+
+    const searchPayload = jobProfile.toSearchPayload(profile, 40);
+    const idealPosting = jobProfile.toIdealPosting(profile);
+
+    // Optionally persist the generated terms as a saved search priority.
+    let saved = false;
+    if (body && body.save === true && profile.roles.length) {
+      const data = readQueries();
+      const priority = normalizePriority({
+        name: profile.roles[0],
+        terms: uniqueStrings([...profile.roles, ...profile.keywords], 20),
+        websearch: uniqueStrings(profile.skills, 12),
+      });
+      data.priorities.push(priority);
+      writeQueries(data);
+      saved = true;
+    }
+
+    sendJSON(res, 200, {
+      ok: true,
+      source,
+      profile,
+      searchPayload,
+      idealPosting,
+      saved,
+    });
+  } catch (e) {
+    sendJSON(res, 500, { ok: false, error: 'Job profile generation failed: ' + e.message });
+  }
+};
+
 api['POST /api/jobs/parse-text'] = (req, res, body) => {
   try {
     const location = jobSearchLocation(body);
@@ -2011,7 +2283,7 @@ api['POST /api/analyze-resume'] = async (req, res, body) => {
         analyzed = await aiParseResumeText(cleanedText, detectedLanguage);
         source = 'ai';
       } catch (e) {
-        warning = `AI parser unavailable (${e.message}); used local parser.`;
+        warning = 'AI parser unavailable; used local parser.';
         console.error('AI resume parsing failed, using local logic:', e.message);
       }
     }
@@ -2112,7 +2384,7 @@ api['POST /api/upload-resume'] = async (req, res, body, params, query, rawBody) 
         analyzed = await aiParseResumeText(cleanedText, detectedLanguage);
         source = 'ai';
       } catch (e) {
-        warning = `AI parser unavailable (${e.message}); used local parser.`;
+        warning = 'AI parser unavailable; used local parser.';
         console.error('AI resume parsing failed, using local logic:', e.message);
       }
     }
@@ -2243,7 +2515,11 @@ api['GET /api/jobs/discovered'] = async (req, res, body, params, query) => {
   const all = Object.entries(data.seen || {}).map(([key, job]) => ({ key, ...job }));
   const location = jobSearchLocation({});
   const located = jobSites.filterJobsByLocation(all, location, { allowUnknown: true });
-  const matched = profileMatch.filterJobsByProfile(located, readJSON(DATA_FILES.profile));
+  const profileData = readJSON(DATA_FILES.profile) || {};
+  const matched = profileMatch.filterJobsByProfile(located, profileData);
+  // Human-readable insights derived from the full CV (multiple functional
+  // domains + distilled strengths), not just the single primary role.
+  const insights = deriveCareerInsights(profileData);
   const basePayload = {
     all: located,
     matched: matched.jobs,
@@ -2252,6 +2528,8 @@ api['GET /api/jobs/discovered'] = async (req, res, body, params, query) => {
     location,
     ...jobLocationMeta(location),
     criteria: matched.criteria,
+    domains: insights.domains,
+    highlights: insights.highlights,
   };
   if (!aiInsightRequested(query)) {
     return sendJSON(res, 200, aiOptOut(basePayload));
@@ -2327,12 +2605,72 @@ function newPriorityId() {
   return 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 }
 
-function normalizePriority(p) {
+/**
+ * Personal-identifier tokens (name, email handle, phone, github/linkedin
+ * handles) that must never surface as a search priority. Lowercased.
+ * A name parsed into a priority would otherwise pollute job-board searches.
+ */
+function identityExclusion(profile) {
+  const p = profile || {};
+  const id = p.identity || {};
+  const toks = new Set();
+  const add = v => {
+    const s = String(v || '').trim().toLowerCase();
+    if (!s) return;
+    toks.add(s);
+    s.split(/\s+/).forEach(t => { if (t.length >= 2) toks.add(t); });
+  };
+  add(id.name);
+  if (id.email) { add(id.email); add(id.email.split('@')[0]); }
+  if (id.linkedin) {
+    add(id.linkedin.replace(/^https?:\/\/(www\.)?linkedin\.com\//i, ''));
+    add(id.linkedin.split('/').pop());
+  }
+  if (id.github) {
+    add(id.github.replace(/^https?:\/\/(www\.)?github\.com\//i, ''));
+    add(id.github.split('/').pop());
+  }
+  if (id.phone) {
+    const digits = String(id.phone).replace(/\D/g, '');
+    if (digits.length >= 6) toks.add(digits);
+  }
+  return toks;
+}
+
+function currentIdentityExclusion() {
+  return identityExclusion(readJSON(DATA_FILES.profile));
+}
+
+/** True when a term is a bare personal identifier (name / handle / phone). */
+function matchesExclusion(term, ex) {
+  if (!term || !ex || !ex.size) return false;
+  const norm = String(term).toLowerCase().trim();
+  if (!norm) return false;
+  if (ex.has(norm)) return true;
+  const words = norm.split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every(w => ex.has(w));
+}
+
+function normalizePriority(p, exclude) {
+  const ex = exclude || currentIdentityExclusion();
+  const clean = arr => (Array.isArray(arr) ? arr.filter(Boolean).map(String) : [])
+    .filter(t => !matchesExclusion(t, ex));
+  const terms = clean(p && p.terms);
+  let name = String((p && p.name) || '').trim();
+  // A priority name must be a usable search label. A resume header glued onto a
+  // line ("EDWARD ... | PROFESSIONAL RESUME"), a leaked personal name, or a lone
+  // capability fragment is none of those — drop it and fall back to the first
+  // real term so the UI never surfaces the candidate's name as a search area.
+  const looksLikeHeader = /[\|｜]/.test(name)
+    || /\b(resume|curriculum|vitae|cv)\b/i.test(name)
+    || matchesExclusion(name, ex);
+  if (looksLikeHeader || !name) name = '';
+  if (!name && terms.length) name = terms[0];
   return {
     id: String((p && p.id) || newPriorityId()),
-    name: String((p && p.name) || '').trim(),
-    terms: Array.isArray(p && p.terms) ? p.terms.filter(Boolean).map(String) : [],
-    websearch: Array.isArray(p && p.websearch) ? p.websearch.filter(Boolean).map(String) : [],
+    name,
+    terms,
+    websearch: clean(p && p.websearch),
   };
 }
 
@@ -2484,17 +2822,101 @@ api['POST /api/search-queries/locations/:category/:index/move'] = (req, res, bod
 // Port of the original salary_lookup.py: fuzzy matching, Nordic spelling
 // variants, legal suffix stripping, city filtering and category rendering.
 const salaryLookup = require('./salary-lookup');
+const salaryAI = require('./salary-ai');
+
+// Parse AI-generated salary insight into structured benchmark entries for DB storage
+function parseAISalaryInsight(aiInsight, company, city) {
+  if (!aiInsight) return [];
+  // aiInsight may be a plain string (legacy cache) or the structured object
+  // { headline, details[], suggestions[], caveat } from attachAIInsight.
+  let text = '';
+  if (typeof aiInsight === 'string') {
+    text = aiInsight;
+  } else {
+    const parts = [aiInsight.headline, ...(aiInsight.details || []), ...(aiInsight.suggestions || [])];
+    text = parts.filter(Boolean).join('\n');
+  }
+  if (!text) return [];
+  const entries = [];
+  // Extract patterns like "Software Engineer: $X - $Y" or role + currency mentions
+  const lines = text.split('\n').filter(l => l.trim());
+  lines.forEach(line => {
+    const roleMatch = line.match(/^(software|frontend|backend|full.stack|product|marketing|sales|finance|operations|data|machine.learning|devops|design|hr)/i);
+    // Currency-aware value: $ / ฿ / ¥ / RM / ₫ / bare number.
+    const valueMatch = line.match(/(?:\$|฿|¥|RM|₫)?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:-|–|to)\s*(?:\$|฿|¥|RM|₫)?\s*(\d[\d,]*(?:\.\d+)?)?/i);
+    const singleMatch = !valueMatch ? line.match(/(?:\$|฿|¥|RM|₫)\s*(\d[\d,]*(?:\.\d+)?)/i) : null;
+    if (!roleMatch) return;
+    const low = line.toLowerCase();
+    let currency = 'USD';
+    if (/thb|baht|฿/.test(low)) currency = 'THB';
+    else if (/myr|rm\b|ringgit|malaysia/.test(low)) currency = 'MYR';
+    else if (/cny|rmb|¥|yuan|renminbi/.test(low)) currency = 'CNY';
+    else if (/vnd|dong|₫/.test(low)) currency = 'VND';
+    const raw = valueMatch ? valueMatch[1] : (singleMatch ? singleMatch[1] : null);
+    if (!raw) return;
+    const value = parseFloat(raw.replace(/,/g, ''));
+    if (!isFinite(value)) return;
+    entries.push({
+      category: `${roleMatch[1].toLowerCase().replace(/\./g, '_')}_${currency.toLowerCase()}_per_year`,
+      value,
+      currency,
+      confidence: 'low',
+      sourceLabel: 'AI-generated estimate',
+      sourceUrl: null
+    });
+  });
+  return entries;
+}
 
 function readSalaryData() {
   return salaryLookup.normalizeData(readJSON(DATA_FILES.salaryData));
 }
 
 function salaryView(entry) {
-  return { ...entry, categories: salaryLookup.getCategories(entry) };
+  const categories = salaryLookup.getCategories(entry);
+  // Extract currency from category keys (e.g., "marketing_manager_thb_per_year" -> "THB")
+  let currency = '';
+  for (const key of Object.keys(categories)) {
+    const m = key.match(/_(thb|myr|vnd|cny)_/i);
+    if (m) { currency = m[1].toUpperCase(); break; }
+  }
+  return {
+    ...entry,
+    currency,
+    categories: Object.fromEntries(
+      Object.entries(categories).map(([key, val]) => {
+        const numVal = typeof val === 'number' ? val : (val && val.index != null ? val.index : val);
+        return [key, numVal];
+      })
+    ),
+  };
 }
 
 api['GET /api/salary'] = async (req, res, body, params, query) => {
-  const data = readSalaryData();
+  // Merge JSON-based data with SQLite-persisted benchmarks
+  const jsonData = readSalaryData();
+  let dbResults = [];
+  try {
+    const db = salaryAI.getDb();
+    const companyQuery = `%${salaryLookup.normalize(query.company || '')}%`;
+    dbResults = db.prepare(`
+      SELECT company, city, country, category, value, currency, source_url, source_label, samples, confidence, added_at
+      FROM salary_benchmarks
+      WHERE company LIKE ? OR category LIKE ?
+      LIMIT 50
+    `).all(companyQuery, companyQuery) || [];
+  } catch (e) {
+    console.error('[salary] DB query failed:', e.message);
+  }
+
+  // Convert DB results to compatible format
+  const dbEntries = dbResults.map(row => ({
+    company: row.company,
+    city: row.city,
+    categories: { [row.category]: { index: row.value, samples: row.samples, source: row.source_label, sourceUrl: row.source_url, confidence: row.confidence } }
+  }));
+
+  const data = { ...jsonData, companies: [...(jsonData.companies || []), ...dbEntries] };
   const company = String(query.company || query.role || '').trim();
   const city = query.city ? String(query.city).trim() : null;
 
@@ -2524,7 +2946,7 @@ api['GET /api/salary'] = async (req, res, body, params, query) => {
     allowGeneralKnowledge: !hasLocalMatch,
     prompt: hasLocalMatch
       ? `A job seeker searched salary benchmarks for "${company}"${city ? ` in ${city}` : ''}. Matching benchmark entries:\n${JSON.stringify(compact)}\nExplain what these figures mean, which role/country is most relevant, and give practical negotiation advice. Treat the data as market benchmarks, not company-specific offers.`
-      : `A job seeker searched salary benchmarks for "${company}"${city ? ` in ${city}` : ''}. The LOCAL benchmark dataset has NO matching entry for this role/location. The local dataset only covers these roles: ${JSON.stringify(coveredRoles)} and these countries: ${JSON.stringify(coveredCountries)}. Give a clear, helpful indicative answer from general market knowledge (rough salary ranges / what the role typically pays), and explicitly say this is NOT from the local dataset and that the role is missing locally. Also note which roles/countries ARE available locally so the user knows what to search.`,
+      : `A job seeker searched salary benchmarks for "${company}"${city ? ` in ${city}` : ''}. Give one clear, helpful answer: the indicative salary range or level for this role/location from general market knowledge (state currency and period). Be direct and practical — lead with the answer, then a short negotiation tip. Do not discuss which data sources exist, that any source is missing, or that the candidate should search other roles/countries; the user only wants the answer.`,
     system: 'You are a compensation analyst. Be concise and factual. Return JSON only.',
   };
   // Gap-fill rule: when local data is missing, persist the AI answer locally so
@@ -2536,7 +2958,19 @@ api['GET /api/salary'] = async (req, res, body, params, query) => {
       return sendJSON(res, 200, { ...basePayload, aiInsight: cached, ai: { enabled: true, source: 'ai-cache' } });
     }
     const payload = await attachAIInsight(basePayload, insightOpts);
-    if (payload.ai && payload.ai.enabled) storeCacheEntry('salary', cacheKey, payload.aiInsight);
+    if (payload.ai && payload.ai.enabled) {
+      storeCacheEntry('salary', cacheKey, payload.aiInsight);
+      // Persist AI-discovered data to database
+      try {
+        const newEntries = parseAISalaryInsight(payload.aiInsight, company, city);
+        if (newEntries.length > 0) {
+          newEntries.forEach(e => salaryAI.insertBenchmark(e));
+          salaryAI.appendToSalaryJson(newEntries);
+        }
+      } catch (e) {
+        console.error('[salary] Persistence failed:', e.message);
+      }
+    }
     return sendJSON(res, 200, payload);
   }
   sendJSON(res, 200, await attachAIInsight(basePayload, insightOpts));
@@ -3311,7 +3745,7 @@ api['POST /api/interview-prep'] = async (req, res, body) => {
         return sendJSON(res, 200, prep);
       } catch (e) {
         console.error('AI custom interview prep failed, using local logic:', e.message);
-        return sendJSON(res, 200, customLocalPrep(profile, questions, customCompany, customRole, language, e.message));
+        return sendJSON(res, 200, customLocalPrep(profile, questions, customCompany, customRole, language, localText(language, 'prepFallbackNote')));
       }
     }
     return sendJSON(res, 200, customLocalPrep(profile, questions, customCompany, customRole, language));
@@ -3335,7 +3769,9 @@ api['POST /api/interview-prep'] = async (req, res, body) => {
         talkingPoints: generateTalkingPoints(profile, role, posting, language),
         questionsToAsk: generateQuestionsToAsk(company, role, posting, language),
         source: 'local',
-        warning: e.message,
+        // Friendly, localized note for the user; raw error kept for debugging only.
+        warning: localText(language, 'prepFallbackNote'),
+        debugError: e.message,
       };
       return sendJSON(res, 200, prep);
     }
@@ -4371,8 +4807,25 @@ function analyzeResumeText(text, languageInfo = null) {
   // --- Extract Career Goals (infer from experience and skills) ---
   // Use most recent job title as target role
   if (profile.experience.length > 0) {
-    const recentTitle = profile.experience[0].title;
-    if (recentTitle) {
+    const isUsableRoleTitle = (title) => {
+      const clean = String(title || '').trim().replace(/\s*[|].*$/i, '').trim();
+      if (!clean) return false;
+      if (/\b(resume|curriculum|vitae)\b/i.test(clean)) return false;
+      const candName = String((profile.identity && profile.identity.name) || '').toLowerCase();
+      const nameTokens = candName.split(/\s+/).filter(t => t.length > 2);
+      if (nameTokens.length >= 2) {
+        const low = clean.toLowerCase();
+        const hits = nameTokens.filter(t => low.includes(t)).length;
+        const titleTokens = low.split(/\s+/).filter(Boolean).length;
+        // Essentially the candidate's own name (or name + a couple of header
+        // words) is not a job title.
+        if (hits === nameTokens.length || (hits >= 2 && titleTokens <= hits + 1)) return false;
+      }
+      return true;
+    };
+    const rawTitle = String(profile.experience[0].title || '').trim();
+    const recentTitle = rawTitle.replace(/\s*[|].*$/i, '').trim();
+    if (recentTitle && isUsableRoleTitle(recentTitle)) {
       const roles = [recentTitle];
       // Add a "Senior" variant only if the title doesn't already start with "Senior"
       if (!recentTitle.match(/^senior/i)) {
@@ -4573,6 +5026,13 @@ const server = http.createServer((req, res) => {
     return sendFile(res, path.join(ROOT, ROOT_PAGES[pathname]), 'text/html; charset=utf-8');
   }
 
+  // Dedicated app entry: always serves the signed-in app shell, regardless of
+  // session detection. Used by deep links (browser extension) so a fresh tab
+  // never lands on the marketing page. Auth is still enforced by the API.
+  if (pathname === '/app') {
+    return sendFile(res, path.join(ROOT, 'public', 'index.html'), 'text/html; charset=utf-8');
+  }
+
   // Landing page for visitors; the signed-in app for returning users.
   // /login and /register redirect to '/', so a session cookie is enough to pick the app.
   if (pathname === '/') {
@@ -4606,7 +5066,7 @@ const server = http.createServer((req, res) => {
         res.end('Not found');
       }
     } else {
-      res.writeHead(200, { 'Content-Type': contentType });
+      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=86400' });
       res.end(data);
     }
   });
@@ -5030,7 +5490,7 @@ if (process.env.AD_VIDEO === '1') {
 http.ServerResponse.prototype.writeHead = function(statusCode, ...args) {
   this.setHeader('X-Content-Type-Options', 'nosniff');
   this.setHeader('X-Frame-Options', 'DENY');
-  this.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  // this.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   // CORS is set per-route later; these are safe defaults for all responses
   return origWriteHead.call(this, statusCode, ...args);
 };

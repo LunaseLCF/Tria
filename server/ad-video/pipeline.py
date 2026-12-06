@@ -135,12 +135,11 @@ def capture_screens(config, workdir, scenes, orientation="landscape"):
 
     shots = {}
     base = config["baseUrl"].rstrip("/")
-    # Portrait (9:16) uses a phone-width viewport so the capture is already
-    # vertical and crop-to-fill keeps the relevant UI. Landscape keeps desktop.
+    # Always capture at desktop width so the sidebar nav is present and reliable
+    # to click. For portrait output the still is cropped-to-fill later in
+    # compose_scene, so a phone-width viewport is NOT needed (it breaks nav).
     if "viewport" in config:
         viewport = config["viewport"]
-    elif orientation == "portrait":
-        viewport = {"width": 430, "height": 932}
     else:
         viewport = {"width": 1280, "height": 720}
     with sync_playwright() as p:
@@ -249,25 +248,43 @@ def compose_scene(workdir, idx, image, title, caption, voice_path, shots, total,
     write_text(os.path.join(workdir, f"ttl_{idx:02d}.txt"), wrap_cn(title, ttl_wrap))
 
     if is_shot and portrait:
-        # Portrait: crop-to-fill the capture so it fills the 9:16 frame.
-        filters = [f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"]
+        # Full-width desktop UI, scaled up and centered in the upper part of the
+        # 9:16 frame. Sides crop slightly (16:9 -> 720x540) so the interface
+        # stays prominent instead of leaving large empty bars. Title sits in
+        # the top band; subtitle + CTA fill the dark navy panel below.
+        filters = [f"scale={W}:540:force_original_aspect_ratio=increase,crop={W}:540,"
+                   f"pad={W}:{H}:0:96:color=0x0b1029"]
     else:
         filters = [f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x050718"]
     if is_shot:
-        # Real UI capture: put the scene title in a top banner and the subtitle
-        # in a bottom footer so they never collide with the app's own heading.
+        # Real UI capture: scene title in a top band, subtitle in a bottom band,
+        # so neither collides with the app's own heading.
         ttl_size = 40 if portrait else 38
-        cap_size = 30 if portrait else 32
+        cap_size = 36 if portrait else 32
         filters.append(
             f"drawtext=fontfile='{FONT}':textfile=ttl_{idx:02d}.txt:fontcolor=0x5eead4:fontsize={ttl_size}:"
             "x=(w-text_w)/2:y=22:box=1:boxcolor=black@0.85:boxborderw=14"
         )
-        foot_h = 110 if portrait else 92
-        filters.append(f"drawbox=x=0:y=h-{foot_h}:w=iw:h={foot_h}:color=black@0.42:t=fill")
-        filters.append(
-            f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize={cap_size}:"
-            f"x=(w-text_w)/2:y=h-{foot_h//2}"
-        )
+        if portrait:
+            # Subtitle centered in the bottom dark panel (UI ends at ~497).
+            cap_y = 860
+            cta_txt = os.path.join(workdir, f"cta_{idx:02d}.txt")
+            write_text(cta_txt, "AI Job Search · 让求职更聪明")
+            filters.append(
+                f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize={cap_size}:"
+                f"x=(w-text_w)/2:y={cap_y}:box=1:boxcolor=black@0.3:boxborderw=14"
+            )
+            filters.append(
+                f"drawtext=fontfile='{FONT}':textfile={os.path.basename(cta_txt)}:fontcolor=0x5eead4:"
+                f"fontsize=28:x=(w-text_w)/2:y=1180"
+            )
+        else:
+            foot_h = 92
+            filters.append(f"drawbox=x=0:y=h-{foot_h}:w=iw:h={foot_h}:color=black@0.82:t=fill")
+            filters.append(
+                f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize={cap_size}:"
+                f"x=(w-text_w)/2:y=h-{foot_h//2}"
+            )
     vf = ",".join(filters)
 
     cmd = ["ffmpeg", "-y", "-loop", "1", "-framerate", "25", "-i", os.path.basename(image)]

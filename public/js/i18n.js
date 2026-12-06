@@ -14,6 +14,32 @@ const I18N_DICT = {
     'Dashboard': 'แดชบอร์ด',
     'Job Search': 'ค้นหางาน',
     'Evaluate Fit': 'ประเมินความเหมาะสม',
+    // CV Doctor scorecards
+    'JD-Match Score': 'คะแนนการตรงกับ JD',
+    'Keyword & skill coverage against this posting': 'ความครอบคลุมของคำสำคัญและทักษะเทียบตำแหน่งนี้',
+    'Evidence Quality': 'คุณภาพหลักฐาน',
+    'Outcome-oriented writing & profile completeness': 'การเขียนเชิงผลลัพธ์และความครบถ้วนของโปรไฟล์',
+    'Parse Safety': 'ความปลอดภัยระบบ ATS',
+    'Will your resume pass through ATS parsing?': 'เรซูเม่ของคุณจะผ่านระบบ ATS ได้หรือไม่?',
+    'Strong': 'แข็งแรง',
+    'Good': 'ดี',
+    'Moderate': 'ปานกลาง',
+    'Weak': 'อ่อน',
+    'Needs work': 'ต้องปรับปรุง',
+    'Outcomes': 'ผลลัพธ์',
+    'Verbs': 'คำกริยา',
+    'Quantified': 'มีตัวเลข',
+    'Attribution': 'ระบุบทบาท',
+    'Complete': 'ครบถ้วน',
+    'Critical (fix before enhancing):': 'สำคัญมาก (แก้ก่อนปรับเนื้อหา):',
+    'Warnings:': 'คำเตือน:',
+    'Recommended Actions (by impact)': 'ขั้นตอนที่แนะนำ (ตามผลกระทบ)',
+    'Fix these in order for maximum score improvement.': 'แก้ไขตามลำดับนี้เพื่อเพิ่มคะแนนสูงสุด',
+    'A two-column layout was detected. Convert to single column before applying — this is the single biggest parse-rate killer (+10–18 points).': 'พบการวาง 2 คอลัมน์ — ต้องเปลี่ยนเป็นคอลัมน์เดียวก่อนสมัคร (เป็นจุดที่ลดอัตราการอ่านของ ATS มากที่สุด +10–18 คะแนน)',
+    'No email or phone in the profile — the resume may be unreadable after parsing.': 'ไม่มีอีเมลหรือเบอร์โทรศัพท์ในระบบ — เรซูเม่อาจอ่านไม่ได้หลังผ่าน ATS',
+    'No candidate name — many ATS systems key records on the name field.': 'ไม่มีชื่อผู้สมัคร — หลายระบบ ATS ใช้ชื่อเป็นคีย์หลัก',
+    'LaTeX source was not available for a full layout scan; structural checks used profile data only.': 'ไม่มีแหล่ง LaTeX ให้สแกนโครงสร้างแบบเต็ม; ใช้ข้อมูลโปรไฟล์ตรวจสอบเท่านั้น',
+    'Date formats are inconsistent (e.g. mixed formats). Normalize to one format (MMM YYYY) across all entries.': 'รูปแบบวันที่ไม่สม่ำเสมอ — กรุณาปรับให้เหมือนกัน (MMM ค.ศ.) ทุกรายการ',
     'Apply Workflow': 'ขั้นตอนการสมัคร',
     'Application Tracker': 'ติดตามการสมัคร',
     'Tracker': 'ติดตามการสมัคร',
@@ -102,6 +128,10 @@ const I18N_DICT = {
     'Please paste the job posting text so the resume can be tailored to it.': 'กรุณาวางข้อความประกาศรับสมัครเพื่อปรับแต่งเรซูเม่',
     'Please complete Step 1 (company, role and job posting) first.': 'กรุณาทำขั้นตอนที่ 1 ให้เสร็จก่อน (บริษัท ตำแหน่ง และประกาศงาน)',
     'Copied to clipboard!': 'คัดลอกไปยังคลิปบอร์ดแล้ว!',
+    'Copied to clipboard': 'คัดลอกแล้ว',
+    'Copy failed': 'คัดลอกไม่สำเร็จ',
+    'Downloaded': 'ดาวน์โหลดแล้ว',
+    'Saved to your downloads folder': 'บันทึกไว้ในโฟลเดอร์ดาวน์โหลดแล้ว',
 
     // Tracker
     'Add Application': 'เพิ่มใบสมัคร',
@@ -224,6 +254,35 @@ const I18N_DICT = {
     'Dashboard': '仪表盘',
     'Job Search': '职位搜索',
     'Evaluate Fit': '匹配度评估',
+    'What we understood from your resume': '我们读懂了你简历的什么',
+    'You span these areas — each becomes its own search track:': '你横跨以下领域 —— 每个领域都会成为一条独立的搜索方向：',
+    'Your strengths, read from this resume:': '我们从你的简历中读出的优势：',
+    // CV Doctor 分数卡
+    'JD-Match Score': 'JD 匹配度',
+    'Keyword & skill coverage against this posting': '关键词与技能对该职位的覆盖度',
+    'Evidence Quality': '证据质量',
+    'Outcome-oriented writing & profile completeness': '结果导向写作与档案完整度',
+    'Parse Safety': 'ATS 解析安全',
+    'Will your resume pass through ATS parsing?': '你的简历能否通过 ATS 解析？',
+    'Strong': '强劲',
+    'Good': '良好',
+    'Moderate': '中等',
+    'Weak': '偏弱',
+    'Needs work': '待改进',
+    'Outcomes': '结果',
+    'Verbs': '动词',
+    'Quantified': '量化',
+    'Attribution': '归属',
+    'Complete': '完整',
+    'Critical (fix before enhancing):': '严重（先修再优化）：',
+    'Warnings:': '警告：',
+    'Recommended Actions (by impact)': '推荐操作（按影响排序）',
+    'Fix these in order for maximum score improvement.': '按此顺序修改，评分提升最大。',
+    'A two-column layout was detected. Convert to single column before applying — this is the single biggest parse-rate killer (+10–18 points).': '检测到双栏布局，申请前请改为单栏——这是拉低 ATS 解析率的最大因素（+10–18 分）',
+    'No email or phone in the profile — the resume may be unreadable after parsing.': '档案缺少邮箱或电话，简历解析后可能无法读取',
+    'No candidate name — many ATS systems key records on the name field.': '缺少候选人姓名，许多 ATS 以姓名为记录主键',
+    'LaTeX source was not available for a full layout scan; structural checks used profile data only.': '未提供 LaTeX 源码，无法做完整结构扫描，仅基于档案数据检查',
+    'Date formats are inconsistent (e.g. mixed formats). Normalize to one format (MMM YYYY) across all entries.': '日期格式不一致，请统一为一种格式（如 MMM YYYY）',
     'Apply Workflow': '申请流程',
     'Application Tracker': '申请跟踪',
     'Tracker': '申请跟踪',
@@ -333,6 +392,10 @@ const I18N_DICT = {
     'Please paste the job posting text so the resume can be tailored to it.': '请粘贴招聘信息，以便据此定制简历。',
     'Please complete Step 1 (company, role and job posting) first.': '请先完成第 1 步（公司、职位和招聘信息）。',
     'Copied to clipboard!': '已复制到剪贴板！',
+    'Copied to clipboard': '已复制',
+    'Copy failed': '复制失败',
+    'Downloaded': '已下载',
+    'Saved to your downloads folder': '已保存至下载文件夹',
 
     // Tracker
     'Add Application': '添加申请',
@@ -459,6 +522,7 @@ Object.assign(I18N_DICT.th, {
   'Action': 'การดำเนินการ', 'Actions': 'การดำเนินการ', 'Add Website': 'เพิ่มเว็บไซต์',
   'Connected': 'เชื่อมต่อแล้ว', 'Not connected': 'ยังไม่ได้เชื่อมต่อ',
   'Local fallback:': 'ใช้ข้อมูลภายในแทน:', 'Local parser': 'ตัววิเคราะห์ภายใน',
+  'Template version': 'เวอร์ชันเทมเพลต',
   'Parse warning:': 'คำเตือนในการวิเคราะห์:', 'Detected language:': 'ภาษาที่ตรวจพบ:',
   'Configuration storage path:': 'ตำแหน่งที่เก็บการตั้งค่า:',
   'Last connected:': 'เชื่อมต่อล่าสุด:',
@@ -694,6 +758,7 @@ Object.assign(I18N_DICT.cn, {
   'Action': '操作', 'Actions': '操作', 'Add Website': '添加网站',
   'Connected': '已连接', 'Not connected': '未连接',
   'Local fallback:': '本地回退：', 'Local parser': '本地解析器',
+  'Template version': '模板版',
   'Parse warning:': '解析提示：', 'Detected language:': '检测语言：',
   'Configuration storage path:': '配置存储路径：',
   'Last connected:': '上次连接：',
@@ -920,7 +985,18 @@ Object.assign(I18N_DICT.cn, {
   'Your password has been reset. Please sign in with your new password.': '密码已重置，请用新密码登录',
   'Request failed.': '请求失败',
   'A password reset link has been sent to your email address.': '密码重置链接已发送至你的邮箱',
-  'opening your workspace…': '正在打开你的工作区…',
+  'opening your workspace…': '正在打开你的工作区…',    'Bonus': '加分',
+    'Interview item': '面试项',
+    'These are listed as preferred or bonus — having them is great, but missing them wont disqualify you.': '这些列为优先或加分项——有更好，但没有也不会导致不匹配。',
+    'Bonus qualifications': '加分项',
+    'These are soft-skill or interview-verification items. Good to highlight in an interview, but wont affect your match score.': '这些是软技能或面试核实项，面试时值得强调，但不影响匹配评分。',
+    'Interview-ready evidence': '面试可展示证据',
+    'must-have requirements met': '必选项已满足',
+    'Core fits': '核心匹配项',    'Preferred or bonus items — helpful but missing them will not disqualify you.': '优先或加分项——有帮助，但缺失不会导致不符合条件。',
+    'Soft-skill items shown for interview prep only. These do not affect your match score.': '软技能项仅用于面试准备。这些不影响匹配评分。',
+    'Core fits — must-have requirements met': '核心匹配项 —— 必选项已满足',
+
+
 
 });
 
@@ -933,6 +1009,7 @@ Object.assign(I18N_DICT.th, {
   'unknown error': 'ข้อผิดพลาดไม่ทราบสาเหตุ',
   'AI Insight': 'AI Insight',
   'Suggestions': 'ข้อเสนอแนะ',
+  'Salary answer': 'คำตอบเรื่องเงินเดือน',
   'Company or role': 'บริษัทหรือตำแหน่ง',
   'e.g. Software Engineer, Marketing Manager, Thailand': 'เช่น Software Engineer, Marketing Manager, ประเทศไทย',
   'Country / City': 'ประเทศ / เมือง',
@@ -980,6 +1057,11 @@ Object.assign(I18N_DICT.th, {
   'Keep My Original': 'เก็บ CV เดิมของฉัน',
   'Review Later': 'ตรวจสอบภายหลัง',
   'CV Enhancement — Compare Current vs Enhanced': 'ยกระดับ CV — เปรียบเทียบปัจจุบันกับที่ยกระดับแล้ว',
+  'suggestion(s) accepted': 'คำแนะนำถูกรับ',
+  'All suggestions rejected — keeping your current CV.': 'ปฏิเสธคำแนะนำทั้งหมด — คง CV ปัจจุบันของคุณไว้',
+  'The comparison is open; accept the ones you want, then apply.': 'ตารางเปรียบเทียบเปิดอยู่แล้ว; รับเฉพาะข้อที่คุณต้องการจากนั้นกดใช้',
+  'no changes needed; your CV already looks solid.': 'ไม่จำเป็นต้องแก้ไข; CV ของคุณครบถ้วนดีแล้ว',
+  'AI parser unavailable; used local parser.': 'โมเดล AI ช้า/ถูกจำกัดอัตราใช้ — สุ่มอ่านโดยตัววิเคราะห์ภายในแล้ว ข้อมูลถูกดึงครบตามปกติ',
   'Current CV on the left, enhanced version on the right.': 'CV ปัจจุบันอยู่ซ้าย เวอร์ชันยกระดับอยู่ขวา',
   'AI Suggested': 'แนะนำโดย AI',
   'Local Improvement': 'การปรับปรุงท้องถิ่น',
@@ -1240,6 +1322,11 @@ Object.assign(I18N_DICT.cn, {
   'Keep My Original': '保留我的原始版',
   'Review Later': '稍后审阅',
   'CV Enhancement — Compare Current vs Enhanced': '简历增强 — 当前 vs 增强版对比',
+  'suggestion(s) accepted': '条建议已接受',
+  'All suggestions rejected — keeping your current CV.': '已拒绝全部建议，保留当前简历',
+  'The comparison is open; accept the ones you want, then apply.': '对比已打开；接受你想要的条目后点击应用',
+  'no changes needed; your CV already looks solid.': '无需改动，你的简历已经很完整了',
+  'AI parser unavailable; used local parser.': 'AI 解析器当前较慢或限流 — 已改用本地解析器，内容仍已成功提取',
   'Current CV on the left, enhanced version on the right.': '左侧为当前简历，右侧为增强版。',
   'AI Suggested': 'AI 建议',
   'Local Improvement': '本地改进',
@@ -1506,10 +1593,72 @@ function tr(value) {
   return i18nLookup(value);
 }
 
-/** alert() with a translated message (native dialogs bypass the DOM observer). */
+/**
+ * In-app toast. Replaces the native alert() — which renders as an ugly
+ * "localhost: ..." browser dialog — with a styled, dismissible in-page notice.
+ *
+ *   showToast(message)                    -> info toast
+ *   showToast(message, 'success')         -> success toast
+ *   showToast(message, 'success', sub)    -> with a smaller second line
+ *   showToast({title, message, kind})     -> full control
+ */
+function ensureToastRoot() {
+  let root = document.getElementById('toast-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'toast-root';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function showToast(message, kind, sub) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => showToast(message, kind, sub));
+    return;
+  }
+  const root = ensureToastRoot();
+  let payload = message;
+  if (typeof message === 'object' && message !== null) {
+    payload = message;
+  } else {
+    payload = { message, kind };
+    if (sub !== undefined) payload.sub = sub;
+  }
+  const kindName = ['success', 'error', 'warning', 'info'].includes(payload.kind) ? payload.kind : 'info';
+  const icons = { success: '✓', error: '!', warning: '⚠', info: 'i' };
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + kindName;
+  const title = (payload.title ? String(i18nLookup(String(payload.title))) : '');
+  const msg = String(payload.message || i18nLookup(String(message))) || '';
+  const subText = payload.sub ? String(i18nLookup(String(payload.sub))) : '';
+  el.innerHTML =
+    `<span class="toast-ic">${icons[kindName]}</span>` +
+    `<span style="min-width:0">` +
+    (title ? `<div class="toast-title">${title}</div>` : '') +
+    `<div class="toast-msg">${msg}</div>` +
+    (subText ? `<div class="toast-sub">${subText}</div>` : '') +
+    `</span>`;
+  root.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('is-in'));
+  const dismiss = () => {
+    el.classList.add('is-out');
+    el.classList.remove('is-in');
+    setTimeout(() => el.remove(), 240);
+  };
+  el.addEventListener('click', dismiss);
+  const dur = kindName === 'error' ? 6000 : 4200;
+  setTimeout(dismiss, dur);
+}
+
+/**
+ * Translated, non-blocking notification. Historically this called the native
+ * alert(); it now renders a styled in-app toast so the app never flashes a
+ * raw "localhost: ..." browser dialog.
+ */
 function tAlert(message) {
-  const text = typeof message === 'string' ? i18nLookup(message) : String(message);
-  return typeof alert === 'function' ? alert(text) : undefined;
+  const kind = /fail|error|无法|不能|未配置|unavailable|denied/i.test(String(message)) ? 'error' : 'info';
+  showToast(String(message), kind);
 }
 
 const i18nOriginals = new WeakMap();
@@ -1618,6 +1767,7 @@ window.I18N = {
 };
 window.tr = tr;
 window.tAlert = tAlert;
+window.showToast = showToast;
 window.i18nLookup = i18nLookup;
 window.translateDOM = translateDOM;
 window.setLanguage = setLanguage;

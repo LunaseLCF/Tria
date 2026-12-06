@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "JobSearch-AI 岗位抓取",
+  "version": "0.4.0",
+  "description": "一键把招聘网站上的岗位保存到 JobSearch-AI 工作台",
+  "permissions": ["activeTab", "scripting", "storage", "clipboardWrite"],
+  "host_permissions": [
+    "https://jobsearch-ai-z1t8.onrender.com/*",
+    "http://localhost:3000/*",
+    "http://localhost:3900/*",
+    "http://127.0.0.1:3900/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "保存到 JobSearch-AI"
+  },
+  "background": { "service_worker": "background.js" }
+}

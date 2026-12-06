@@ -9,17 +9,50 @@
  *  - Missing requirements are reported, not silently added to the CV.
  */
 
+// Words that never carry "skill" signal in a job posting. They are dropped from
+// keyword extraction so the job-fit engine does not report e.g. "missing:
+// member, service, calls, reservations, fluent, languages" for a hotel role.
+// NOTE: this is a template-literal word list — plain words only, no `#` comment
+// lines inside (the string is split on whitespace; any word, including a stray
+// `#`, would silently become a stopword).
 const STOPWORDS = new Set(`
 a an and are as at be been being by can could did do does doing for from had has have
 he her here hers him his how i if in into is it its itself may me more most must my
 no nor not of on once only or other our ours out over own same she should so some such
 than that the their theirs them themselves then there these they this those through to
 too under until up very was we were what when where which while who whom why will with
-you your yours work working role roles job position company team year years experience
+you your yours will would etc per pro plus
+work working role roles job position company team team teams staff year years
 experience required requirement requirements include includes including ability strong
 good excellent looking seek seeking new using use used within across about apply
 application applicant candidates candidate level relevant skills skill please details
-etc per pro plus will would
+above after again against also always along among already another any anyone anyway
+because before behind below best better between both bottom but each either
+every everyone everywhere few final first follow following get got great
+high however important inside instead know known last least less let likely
+local major many middle might much near neither need needs next
+normal often off open order part past people perhaps place
+put quality quite real regard right run see seen side since soon
+special spend spent still story subject take took top total turn turns understand
+upon update various via wait want wants well whole without word words write written
+zero one two three four five six seven eight nine
+first second third next previous
+full part today tomorrow yesterday daily weekly monthly annual yearly
+hour hours day days week weeks month months
+member members service services call calls reservation reservations booking bookings
+customer customers client clients guest guests manager managers management
+process processes task tasks project projects system systems platform
+ability communication communications coordination
+planning schedule schedules scheduling time
+fluent fluency proficient proficiency professional professionalism
+language languages english chinese mandarin thai malay vietnamese korean japanese
+bilingual multilingual trilingual speaking spoken read reads reading write writes writing
+related relations relation relate relates relates
+question questions asked asking mentioned listed
+knowledge understanding background base
+benefits benefit compensation compensation salary
+perks perk offering offer offered employment equal opportunity eeo
+answer answers handle handles provide provides providing provide given given
 `.trim().split(/\s+/));
 
 // Canonical competency -> aliases. Used to detect requirements in a posting and

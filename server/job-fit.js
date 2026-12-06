@@ -329,19 +329,24 @@ function analyze({ profile, posting, postingAnalysis }) {
 
   // 1) Each required competency: find evidence, gap, or undeterminable.
   skills.forEach(s => {
+    const tier = classifyCondition(s.name, postingText);
     const ev = findEvidence(s.name, units);
     if (ev && ev.provenByExperience) {
-      matches.push({ type: 'strong', requirement: s.name, source: ev.source, quote: ev.quote,
+      matches.push({ type: 'strong', tier, requirement: s.name, source: ev.source, quote: ev.quote,
         reason: '技能在简历里有真实经历佐证' });
     } else if (ev) {
-      matches.push({ type: 'listed', requirement: s.name, source: ev.source, quote: ev.quote,
+      matches.push({ type: 'listed', tier, requirement: s.name, source: ev.source, quote: ev.quote,
         reason: '技能栏有列出，但缺少项目经历佐证' });
     } else if (!hasSkillData && !hasExperienceData) {
-      unknowns.push({ requirement: s.name,
+      unknowns.push({ requirement: s.name, tier,
         reason: 'JD 要求此项，但你的档案里既没有技能记录也没有工作经历——无法判断你是否具备',
         fix: '先在 Profile 里填写技能和至少一段工作经历，之后才能判断这一项' });
+    } else if (tier === 'wishlist') {
+      // Optional/superior skill: always put in a separate "bonus" list, not gaps.
+      matches.push({ type: 'optional', tier, requirement: s.name, source: null, quote: null,
+        reason: '这是加分项，非硬性要求；有更好，没有也不影响匹配' });
     } else {
-      gaps.push({ severity: 'soft', requirement: s.name,
+      gaps.push({ severity: 'soft', tier, requirement: s.name,
         reason: 'JD 要求此项，但你的档案里找不到相关技能或经历',
         fix: '只有当你确实做过时，才把相关经历或技能补进档案；不要编造' });
     }
@@ -352,52 +357,53 @@ function analyze({ profile, posting, postingAnalysis }) {
   const langReqs = languageGaps(postingText, p);
   const requiredLangs = langReqs.filter(l => l.required);
   langReqs.forEach(l => {
+    const tier = l.preferred ? 'wishlist' : 'hard';
     if (l.met) {
       // Quote the actual language entry as evidence.
       const matchedLang = l.matched && l.matched[0];
       const langUnit = matchedLang && units.find(u => u.kind === 'language' && LANGUAGE_ALIASES[matchedLang].some(a =>
         norm(u.raw || u.text).includes(a) || a.includes(norm(u.raw || u.text))));
-      matches.push({ type: 'strong', requirement: l.label,
+      matches.push({ type: 'strong', tier, requirement: l.label,
         source: langUnit ? langUnit.source : 'Languages', quote: langUnit ? langUnit.text : '语言能力已记录在档案',
         reason: l.preferred ? 'JD 列为优先项，你已具备其中一种，符合' : 'JD 要求该语言，档案中已记录' });
     } else if (l.preferred) {
       // "优先" is a bonus, NOT a requirement — never turn it into a hard gap.
       // Suppress entirely to avoid misleading the user; optional bonus info.
     } else if (!l.hasData) {
-      unknowns.push({ requirement: l.label,
+      unknowns.push({ requirement: l.label, tier,
         reason: 'JD 要求该语言，但你的档案里没有任何语言能力记录——无法判断是否满足',
         fix: '在 Profile → Languages 添加你的语言及熟练度；这是硬性条件，缺记录可能被直接筛掉' });
     } else {
-      gaps.push({ severity: 'hard', requirement: l.label,
+      gaps.push({ severity: 'hard', tier, requirement: l.label,
         reason: 'JD 明确要求该语言，你记录的语言里不包含它——可能直接被筛掉',
         fix: '如果你确实具备，请补进 Profile → Languages；如果不会，这类岗位大概率不适合' });
     }
   });
   const degree = degreeGap(postingText, p);
   if (degree) {
-    if (degree.met) matches.push({ type: 'strong', requirement: `${degree.degree}（学历要求）`, source: 'Education',
+    if (degree.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${degree.degree}（学历要求）`, source: 'Education',
       quote: (p.education || []).map(e => [e.degree, e.topics].filter(Boolean).join(' ')).join('; '),
       reason: '学历符合 JD 要求' });
     else if (!degree.hasData) {
-      unknowns.push({ requirement: `${degree.degree}（学历要求）`,
+      unknowns.push({ requirement: `${degree.degree}（学历要求）`, tier: 'hard',
         reason: 'JD 要求该学历，但你的档案里没有教育经历——无法判断是否满足',
         fix: '在 Profile → Education 添加你的学历信息' });
     } else {
-      gaps.push({ severity: 'hard', requirement: `${degree.degree}（学历要求）`,
+      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${degree.degree}（学历要求）`,
         reason: 'JD 要求该学历，你记录的教育经历里没有对应学历',
         fix: '若学历信息有误请更新档案；否则该岗位硬性条件不满足' });
     }
   }
   const years = yearsGap(postingText, p, analysis);
   if (years) {
-    if (years.met) matches.push({ type: 'strong', requirement: `${years.required} 年经验`, source: 'Experience',
+    if (years.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${years.required} 年经验`, source: 'Experience',
       quote: `档案中可推断约 ${years.evidenced} 年相关经历`, reason: '经验年限达到 JD 要求' });
     else if (!years.hasData) {
-      unknowns.push({ requirement: `${years.required} 年经验`,
+      unknowns.push({ requirement: `${years.required} 年经验`, tier: 'hard',
         reason: `JD 要求至少 ${years.required} 年，但你的工作经历没有填写起止时间——无法计算年限`,
         fix: '在 Profile → Experience 为每段经历填写开始/结束年份，之后才能判断' });
     } else {
-      gaps.push({ severity: 'hard', requirement: `${years.required} 年经验`,
+      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${years.required} 年经验`,
         reason: `JD 要求至少 ${years.required} 年，档案中可确认的只有约 ${years.evidenced} 年`,
         fix: '若确有相关经历未记录，请补全经历起止时间；否则年限是硬性缺口' });
     }
@@ -434,6 +440,7 @@ function analyze({ profile, posting, postingAnalysis }) {
 
   // Score: strong matches weigh most; listed matches half; hard gaps hurt.
   // Unknowns are NOT penalised — we lack data, so no conclusion can be drawn.
+  // Optional/wishlist matches don't add to the score but also don't reduce it.
   const strongCount = matches.filter(m => m.type === 'strong').length;
   const listedCount = matches.filter(m => m.type === 'listed').length;
   const hardGaps = gaps.filter(g => g.severity === 'hard').length;
@@ -470,4 +477,55 @@ function analyze({ profile, posting, postingAnalysis }) {
   };
 }
 
-module.exports = { analyze, evidenceIndex, findEvidence, languageGaps, degreeGap, yearsGap, ageRequirement, candidateAge };
+// Soft skills that should NEVER be used as hard filters — they're interview
+// verification items, not screen-out criteria.
+const SOFT_SKILL_PATTERNS = [
+  /沟通|communication|teamwork|协作|领导力|leadership|抗压|adaptability|flexible|proactive/i,
+  /性格|personality|attitude|积极|热情|enthusiasm|细心|detail.?oriented/i,
+  /责任心|责任|responsible|ownership|self.?motivated/i,
+  /时间管理|time.?management|organize/i,
+];
+
+/** Determine the semantic tier of a JD requirement.
+ *
+ * Returns: 'hard' | 'wishlist' | 'interview'
+ *
+ * - 'hard': explicitly required; missing it is a real gap.
+ * - 'wishlist': JD marks as "优先/nice-to-have"; missing it adds nothing,
+ *   but having it is a bonus. Never auto-fail on these.
+ * - 'interview': soft-skill keywords (communication, leadership, etc.) that
+ *   are interview-verification only. They should be surfaced so the user can
+ *   prepare evidence, but never used as an automatic filter.
+ */
+function classifyCondition(text, postingText) {
+  if (!text) return 'hard';
+  const t = text.toLowerCase();
+  // 1) Explicit priority markers in the term itself.
+  if (/优先|bonus|plus|nice.?to.?have|advantage/i.test(t)) return 'wishlist';
+  // 2) Soft-skill / interview-only patterns — always surface but never filter.
+  for (const pat of SOFT_SKILL_PATTERNS) {
+    if (pat.test(text)) return 'interview';
+  }
+  // 3) Look at the raw posting for preference context around this token.
+  if (postingText) {
+    const esc = String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try {
+      const re = new RegExp(`${esc}\\s*(?:,|；|,|、)`, 'gi');
+      let m;
+      while ((m = re.exec(postingText)) !== null) {
+        const after = postingText.slice(m.index + m[0].length, m.index + m[0].length + 40);
+        if (/(优先|加分|nice to have|bonus|plus)/i.test(after)) return 'wishlist';
+      }
+      // Also check preceding context: "... X required" vs "... X preferred"
+      const beforePat = new RegExp(`.{0,50}${esc}`, 'gi');
+      let bm;
+      while ((bm = beforePat.exec(postingText)) !== null) {
+        const ctx = bm[0];
+        if (/(优先|prefer|bonus|plus|nice to have|advantage|optional)/i.test(ctx)) return 'wishlist';
+      }
+    } catch (_) {}
+  }
+  return 'hard';
+}
+
+module.exports = { analyze, evidenceIndex, findEvidence, languageGaps, degreeGap, yearsGap, ageRequirement, candidateAge, classifyCondition };

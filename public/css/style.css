@@ -313,3 +313,59 @@ html[data-device="mobile"] .cmp-modal { padding: 14px 14px 0; }
 .cmp-columns-head-item--enhanced { background: var(--success-soft); color: var(--success); border-left: 4px solid var(--success); }
 .cmp-columns-head-item--enhanced span { color: var(--success); }
 html[data-device="mobile"] .cmp-columns-head { display: none; }
+
+/* ---------- In-app toast (replaces native alert popups) ---------- */
+#toast-root {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(360px, calc(100vw - 36px));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--stroke);
+  border-left: 4px solid var(--info);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(18, 24, 32, .18);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity .22s ease, transform .22s ease;
+}
+.toast.is-in { opacity: 1; transform: translateY(0); }
+.toast.is-out { opacity: 0; transform: translateY(-8px); }
+.toast .toast-ic {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 13px;
+  margin-top: 1px;
+}
+.toast.toast-success { border-left-color: var(--success); }
+.toast.toast-success .toast-ic { background: var(--success-soft); color: var(--success); }
+.toast.toast-error { border-left-color: var(--danger); }
+.toast.toast-error .toast-ic { background: var(--danger-soft); color: var(--danger); }
+.toast.toast-info .toast-ic { background: var(--accent-soft); color: var(--accent); }
+.toast.toast-warning { border-left-color: var(--warning); }
+.toast.toast-warning .toast-ic { background: var(--warning-soft); color: var(--warning); }
+.toast .toast-title { font-weight: 600; }
+.toast .toast-msg { color: var(--text); }
+.toast .toast-sub { color: var(--muted); font-size: var(--fs-12); margin-top: 2px; }
+html[data-device="mobile"] #toast-root { top: 12px; right: 12px; left: 12px; max-width: none; }

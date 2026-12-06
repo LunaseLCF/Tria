@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>JobSearch-AI 岗位抓取</title>
+<style>
+  body { width: 360px; font-family: system-ui, sans-serif; font-size: 13px; margin: 0; padding: 14px; color: #1a1a1a; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; font-size: 12px; color: #555; margin: 8px 0 3px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 12px; }
+  button { width: 100%; margin-top: 10px; padding: 8px; background: #2563eb; color: #fff; border: 0; border-radius: 5px; font-size: 13px; cursor: pointer; }
+  #status { margin-top: 10px; font-size: 12px; min-height: 32px; line-height: 1.5; color: #444; }
+  #fields { margin-top: 10px; padding: 8px; background: #f4f4f5; border-radius: 5px; line-height: 1.6; }
+  details { margin-top: 12px; font-size: 12px; }
+  summary { cursor: pointer; color: #555; }
+  .warn { color: #b45309; }
+</style>
+</head>
+<body>
+<h1>JobSearch-AI 岗位抓取</h1>
+<div id="status">正在初始化…</div>
+<div id="fields"></div>
+<details>
+  <summary>抓取详情（内容不对时展开，把这里发我）</summary>
+  <pre id="diag" style="white-space:pre-wrap;font-size:11px;color:#666;max-height:260px;overflow:auto"></pre>
+</details>
+<details>
+  <summary>服务器设置（本地默认 3900）</summary>
+  <label>API 地址</label>
+  <input id="apiBase" placeholder="http://localhost:3900">
+  <label>访问令牌（一般留空）</label>
+  <input id="token" type="password" placeholder="Bearer token">
+  <button id="saveCfg">保存设置</button>
+</details>
+<script src="popup.js"></script>
+</body>
+</html>

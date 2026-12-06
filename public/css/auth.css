@@ -28,7 +28,9 @@ body {
     url('/login_page_ref.jpg');
   background-size: cover; background-position: 68% center;
 }
-.brand { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; cursor: pointer; }
+.brand:hover { opacity: .85; }
+.brand:hover .brand-name { color: var(--accent-2); }
 .brand-mark {
   width: 42px; height: 42px; flex: 0 0 42px; display: grid; place-items: center;
   border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--accent-line);
