@@ -14,13 +14,13 @@ node_modules/
 public/_redirects
 
 # Local app data — machine-generated and personal. Never publish.
-# Exception: data/seed/careercompass.sqlite is a SANITIZED public seed — schema
+# Exception: data/seed/tria.sqlite is a SANITIZED public seed — schema
 # plus non-personal benchmark data only. No users, sessions, tokens, API keys
 # or resumes. Regenerate from a local DB with DELETE + VACUUM before publishing.
 data/*
 !data/seed/
 data/seed/*
-!data/seed/careercompass.sqlite
+!data/seed/tria.sqlite
 !data/salary_data.json
 
 # SQLite database (including WAL/SHM sidecars). Stored on the host persistent disk.
@@ -64,6 +64,11 @@ Thumbs.db
 .taste-skill/
 *.swp
 *.swo
+
+# Local browser captures — session cookies must never be published
+ua_cookie.txt
+ub_cookie.txt
+*_cookie.txt
 
 # Coverage
 coverage/

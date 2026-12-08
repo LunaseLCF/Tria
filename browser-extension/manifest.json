@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "JobSearch-AI 岗位抓取",
+  "name": "Tria 岗位抓取",
   "version": "0.4.0",
-  "description": "一键把招聘网站上的岗位保存到 JobSearch-AI 工作台",
+  "description": "一键把招聘网站上的岗位保存到 Tria 工作台",
   "permissions": ["activeTab", "scripting", "storage", "clipboardWrite"],
   "host_permissions": [
     "https://jobsearch-ai-z1t8.onrender.com/*",
@@ -12,7 +12,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "保存到 JobSearch-AI"
+    "default_title": "保存到 Tria"
   },
   "background": { "service_worker": "background.js" }
 }

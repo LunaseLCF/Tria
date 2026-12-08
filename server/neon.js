@@ -8,7 +8,7 @@ const Database = require('better-sqlite3');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
-const DB_PATH = process.env.DATABASE_PATH || path.join(DATA_DIR, 'careercompass.sqlite');
+const DB_PATH = process.env.DATABASE_PATH || path.join(DATA_DIR, 'tria.sqlite');
 const ENV_FILE = path.join(ROOT, '.env');
 
 const TABLES = [

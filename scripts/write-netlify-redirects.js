@@ -3,7 +3,7 @@ const path = require('path');
 
 const rawOrigin = String(process.env.BACKEND_ORIGIN || '').trim();
 if (!rawOrigin) {
-  console.error('BACKEND_ORIGIN is required. Example: https://careercompass-ai.onrender.com');
+  console.error('BACKEND_ORIGIN is required. Example: https://tria-ai.onrender.com');
   process.exit(1);
 }
 

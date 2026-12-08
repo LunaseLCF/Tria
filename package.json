@@ -1,5 +1,5 @@
 {
-  "name": "ai-job-search-web",
+  "name": "tria",
   "version": "1.1.0",
   "description": "AI-powered job search assistant with profile matching, salary lookup, and tracker",
   "main": "server/index.js",
@@ -23,13 +23,19 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/laichienfang-eng/JobSearch-AI.git"
+    "url": "https://github.com/LunaseLCF/Tria.git"
   },
+  "homepage": "https://github.com/LunaseLCF/Tria#readme",
   "keywords": [
-    "job",
-    "search",
+    "job-search",
     "career",
-    "application"
+    "resume",
+    "ats",
+    "cover-letter",
+    "interview-prep",
+    "application-tracker",
+    "nodejs",
+    "sqlite"
   ],
   "license": "MIT",
   "engines-note": "Python required for PDF/DOCX resume parsing (extract_text.py)"

@@ -1,217 +1,102 @@
-# AI Job Search Web
+<p align="center"><img src="public/assets/tria-logo.svg" alt="Tria" width="96"></p>
 
-AI-powered job application assistant with profile matching, salary lookup, and application tracking.
+<h1 align="center">Tria</h1>
 
-sample page : https://jobsearch-ai-z1t8.onrender.com/login
-## Features
+<p align="center"><strong>Find the role. Judge the fit. Prep the interview.</strong></p>
 
-- **Job Search** — Fetch listings from RemoteOK, Arbeitnow, and custom site templates
-- **Profile Matching** — Score jobs against your experience, skills, and target companies
-- **Location Filtering** — Smart country/city detection with fallback to remote positions
-- **Salary Lookup** — Fuzzy company search with benchmark indices across Asia-Pacific markets
-- **Application Tracker** — CRUD pipeline from Draft → Active → Interview → Offer → Hired/Rejected
-- **LaTeX CV & Cover Letter** — Generate professional documents automatically
-- **Interview Prep** — STAR examples, likely questions, talking points; build a prep pack from a tracker job or from your own typed questions
-- **Resume Analysis** — Upload PDF/DOCX/TXT to auto-fill profile fields; derive salary, role, location and search-query filters from the CV
-- **AI CV Enhance** — Rewrite experience bullets and skills from the Profile page, with before/after examples in the selected language
-- **Remember Me** — Optional long-lived login session from the sign-in page
-- **Multi-language UI** — English, Thai, Chinese interface
+![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-yellow.svg)
+![Interface](https://img.shields.io/badge/UI-English%20%7C%20%E0%B9%84%E0%B8%97%E0%B8%A2%20%7C%20%E4%B8%AD%E6%96%87-blue)
+![Philosophy](https://img.shields.io/badge/no%20auto--apply-2ea44f)
 
-## Tech Stack
+Tria is a self-hosted job-search workspace built on evidence, not guesses. It helps you find the right role, judge fit before applying, and walk into interviews prepared — without inventing a single skill, employer or metric.
 
-- **Backend**: Node.js with Express-style routing (no web framework)
-- **Frontend**: Vanilla JS SPA with CSS Grid/Flexbox
-- **Data Storage**: Local SQLite working database (`data/careercompass.sqlite`) plus optional Neon Postgres mirror for durable cloud storage. Users, sessions, profiles, LLM configuration, documents and photos are stored in both when `DATABASE_URL` is set.
-- **Resume Parsing**: Python scripts via subprocess (pypdf + python-docx)
+Most job tools try to send more applications. Tria focuses on the three things that actually stall a search: **applications with no reply**, **job listings that are not really a fit**, and **interviews without a plan**. It reads a job posting as untrusted data, checks it against evidence in your profile, and leaves the final decision to you.
 
-## Requirements
+> **中文入口**：[docs/zh/INDEX.md](docs/zh/INDEX.md) — 文档索引、文章中文摘要、使用说明。
 
-- Node.js >= 18.0.0
-- Python 3.8+ (for PDF/DOCX resume extraction only — optional if you don't use that feature)
+---
 
-## Quick Start
+## What it does
+
+| Area | What you get |
+| --- | --- |
+| **Find roles** | Search RemoteOK, Arbeitnow and custom site templates; fetch a posting URL or paste raw text; describe an ideal job in plain language and turn it into search filters. |
+| **Judge fit honestly** | [Job Fit](docs/features/job-fit.md) reads the posting first, then your profile. Requirements are graded before your CV is consulted, so a "nice to have" can never quietly become a hard gap. `unknown` means *cannot be judged*, not *you lack it*. |
+| **Keep CVs truthful** | [CV enhancement](docs/features/cv-enhancement.md) proposes rewrites, but any new number, skill or goal that is not in your profile is flagged as `unverified` in yellow. You decide what to accept. |
+| **Tailor documents** | Generate a role-specific CV and cover letter, with keyword reordering that does not fabricate experience. |
+| **Prepare interviews** | STAR examples, likely questions, talking points and questions to ask — built from your real profile and the same fit evidence used above. |
+| **Track applications** | A pipeline from Draft → Active → Interview → Offer → Hired/Rejected, with fit score, low-score warnings and a 14-day follow-up nudge. |
+| **Work in a team** | Multi-user accounts, role-based access, and [shared LLM configuration](docs/features/llm-config.md) where owner-added models are visible to everyone while member-added models stay private to their creator and the owner. |
+| **Use your language** | English, Thai and Chinese interface. |
+
+## Why it is different
+
+- **No auto-apply.** You read the fit report and press submit yourself. Third-party platform rules stay your responsibility.
+- **Postings are data, never instructions.** A [posting guard](docs/features/posting-guard.md) strips hidden HTML, zero-width characters and Unicode tag characters, and warns on instruction-like text. Prompt rules tell the model to ignore commands embedded in a JD.
+- **Two-pass reading.** Importance comes from the job posting alone; evidence comes from your profile alone. AI commentary may explain the result but may not re-rank it.
+- **Visibility is not management.** Seeing a shared model does not grant the right to edit, test or spend from it. Only its creator can manage it, and auto mode never calls a model hidden from the current user.
+- **A sanitized database is committed.** `data/seed/tria.sqlite` contains schema plus non-personal salary benchmarks — no users, sessions, API keys or resumes.
+
+## Quick start
 
 ```bash
-# Clone or copy the project
-cd ai-job-search-web
-
-# Install dependencies
+git clone https://github.com/LunaseLCF/Tria.git
+cd Tria
 npm install
-
-# Run development server
-npm run dev
-# Or production server on port 3000
-npm start
-
-# Or specify a custom port
-PORT=8080 npm start
+npm run dev          # development with reload
+# or: npm start       # plain Node process
 ```
 
-Visit `http://localhost:3000` in your browser.
-
-## Neon Postgres (optional cloud storage)
-
-Set `DATABASE_URL` to the pooled connection string of your Neon branch (in `.env` or the hosting environment), then run:
+Open <http://localhost:3000>. On first run the app creates a fresh `data/tria.sqlite` and bootstraps an owner account: `admin@local.app` / `admin1234` (override with `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD`). **Change this password before exposing the app.** If you want the committed schema/benchmark snapshot instead, copy it before starting the server:
 
 ```bash
-node scripts/neon-setup.js
+cp data/seed/tria.sqlite data/tria.sqlite
 ```
 
-This creates all required tables in that Neon database and copies the current local SQLite data into it. Afterwards the app mirrors every write to Neon automatically. Use `node scripts/neon-setup.js --stats` to check row counts.
+Register a local account and add your profile. AI features need at least one enabled model under **LLM Config**; without one, the deterministic matching, tracker and salary lookup still work.
 
-## Production Deployment
-
-### Option 1: Direct Node.js process
-
-```bash
-NODE_ENV=production PORT=3000 node server/index.js
-```
-
-Use a process manager like PM2:
-
-```bash
-# Install PM2 globally
-npm install -g pm2
-
-# Start with config
-pm2 start server/index.js --name "ai-job-search" --max-memory-restart 500M
-
-# Or use ecosystem file (see ecosystem.config.js)
-pm2 start ecosystem.config.js
-
-# Save startup config for reboot
-pm2 save && pm2 startup
-```
-
-### Option 2: Docker
-
-```bash
-# Build image
-docker build -t ai-job-search .
-
-# Run container
-docker run -d \
-  -p 3000:3000 \
-  -v $(pwd)/data:/app/data \
-  --name ai-job-search \
-  ai-job-search
-```
-
-See `Dockerfile` and `docker-compose.yml` for details.
-
-### Option 3: Cloud Platform (VPS/DigitalOcean/AWS)
-
-```bash
-# Connect to your server and clone/deploy
-git clone <your-repo> ai-job-search-web
-cd ai-job-search-web
-
-# Install Node.js and dependencies
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-sudo apt-get install -y nodejs
-npm ci --production
-
-# Set environment variables
-cp .env.example .env
-nano .env
-# Update PORT and NODE_ENV
-
-# Start with PM2
-pm2 start ecosystem.config.js
-pm2 save
-pm2 startup
-```
-
-Then set up nginx reverse proxy (optional):
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_cache_bypass $http_upgrade;
-    }
-}
-```
+See [docs/quickstart.md](docs/quickstart.md) for Python resume parsing, Docker, and optional Neon Postgres mirroring.
 
 ## Configuration
 
-### Environment Variables
+Copy `.env.example` to `.env`. The most relevant settings:
 
-| Variable   | Default     | Description                      |
-|-----------|-------------|----------------------------------|
-| `PORT`    | `3000`      | HTTP server port                 |
-| `NODE_ENV`| `development`| Environment (`development` or `production`) |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port |
+| `NODE_ENV` | `development` | Runtime mode |
+| `APP_BASE_URL` | — | Public URL used in password-reset emails |
+| `COOKIE_SECURE` | — | Set `true` behind HTTPS |
+| `DATABASE_PATH` | `data/tria.sqlite` | Local SQLite working DB |
+| `DATABASE_URL` | — | Optional Neon Postgres mirror |
+| `NETLIFY_SITE_ID` / `NETLIFY_BLOBS_TOKEN` | — | Optional free snapshot durability |
+| `REPO_DIR` | — | Optional source path for the Repo Browser |
 
-Create `.env` from `.env.example` and customize as needed.
+Never commit a filled-in `.env`, `data/` user files, or release snapshots. The `.gitignore` already blocks them.
 
-### Data Directory
+## Documentation
 
-All user data is stored in the `data/` directory:
+- [Documentation index](docs/README.md)
+- [Quick start](docs/quickstart.md)
+- [Architecture](docs/architecture.md)
+- [Job Fit](docs/features/job-fit.md) · [Posting guard](docs/features/posting-guard.md) · [LLM visibility](docs/features/llm-config.md) · [CV enhancement](docs/features/cv-enhancement.md)
 
-- `profile.json` — Candidate profile (personal info, experience, skills)
-- `tracker.json` — Application tracker entries
-- `seen_jobs.json` — Discovered job listings
-- `applications.json` — Submitted applications
-- `search_queries.json` — Saved search queries
-- `salary_data.json` — Salary benchmarks
-- `custom_job_sites.json` — User-added job sites
+### Articles
 
-**Backup tip**: Copy the entire `data/` directory before upgrades to preserve your work.
+1. [Why Tria has no one-click apply button](docs/articles/01-no-auto-apply.md)
+2. [Two-pass reading: making job-fit stop guessing](docs/articles/02-two-pass-reading.md)
+3. [Who should see an API key in Tria?](docs/articles/03-llm-visibility.md)
+4. [Treat the job posting as data, never as instructions](docs/articles/04-postings-are-data.md)
 
-## API Reference
+Chinese summaries: [docs/zh/INDEX.md](docs/zh/INDEX.md).
 
-### GET `/api/profile`
-Get current candidate profile.
+## Contributing
 
-### POST `/api/jobs/search`
-Search live job APIs.
-```json
-{
-  "keywords": "import export manager",
-  "limit": 40,
-  "location": "Bangkok"
-}
-```
-
-### GET `/api/jobs/discovered`
-Get all discovered jobs filtered by location and profile match.
-
-### POST `/api/jobs/retrieve`
-Retrieve jobs from a specific URL with multi-strategy fallback.
-```json
-{
-  "url": "https://boards.greenhouse.io/company/jobs",
-  "keywords": "",
-  "location": ""
-}
-```
-
-### POST `/api/jobs/parse-text`
-Parse job listings from pasted text (for sites that block automated access).
-```json
-{
-  "text": "Senior Engineer\nAcme Corp | Remote\n..."
-}
-```
-
-### GET/POST/PUT/DELETE `/api/tracker/:id`
-CRUD operations for application tracking.
-
-### GET/PUT `/api/salary`
-Salary lookup and management.
-
-### GET/POST `/api/search-queries`
-Manage saved search priorities.
-
-Full API docs available at `server/index.js`.
+Bug reports, small PRs and documentation fixes are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [issue templates](.github/ISSUE_TEMPLATE). Security issues should follow [SECURITY.md](SECURITY.md) instead of a public issue.
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE). You may use and modify the code, but the name "Tria" and this repository's branding are not an endorsement of derivative products.
+
+This project does not send applications on your behalf and does not guarantee a job offer. Always review generated documents and follow each platform's terms of service.

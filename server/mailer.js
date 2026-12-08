@@ -172,26 +172,26 @@ function writeOutbox(message) {
 async function sendResetEmail({ to, name, resetUrl }) {
   const config = mailConfig();
   const from = config.from || 'no-reply@localhost';
-  const subject = 'Reset your AI Job Search password';
+  const subject = 'Reset your Tria password';
   const greeting = name ? `Hi ${name},` : 'Hi,';
   const text = [
     greeting,
     '',
-    'We received a request to reset your AI Job Search password.',
+    'We received a request to reset your Tria password.',
     `Open this link to choose a new password: ${resetUrl}`,
     'This link expires in 30 minutes. If you did not request it, you can ignore this email.',
     '',
-    'AI Job Search',
+    'Tria',
   ].join('\n');
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#1f2937">
       <h2>Reset your password</h2>
       <p>${greeting}</p>
-      <p>We received a request to reset your AI Job Search password.</p>
+      <p>We received a request to reset your Tria password.</p>
       <p><a href="${resetUrl}" style="display:inline-block;padding:12px 20px;background:#4f46e5;color:#fff;border-radius:8px;text-decoration:none">Choose a new password</a></p>
       <p style="font-size:12px;color:#6b7280">This link expires in 30 minutes. If you did not request it, you can ignore this email.</p>
     </div>`;
-  const message = { from: `AI Job Search <${from}>`, to, subject, text, html, raw: buildMessage({ from: `AI Job Search <${from}>`, to, subject, text, html }) };
+  const message = { from: `Tria <${from}>`, to, subject, text, html, raw: buildMessage({ from: `Tria <${from}>`, to, subject, text, html }) };
 
   if (config.host) {
     try {

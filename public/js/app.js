@@ -1,4 +1,4 @@
-/* AI Job Search - Web Application */
+/* Tria - Web Application */
 
 async function apiRequest(path, options = {}) {
   markActivity();
@@ -63,11 +63,20 @@ function startIdleWatchdog() {
     currentUser = null;
     entitlements = null;
     try { sessionStorage.setItem('authNotice', 'You were signed out after 3 minutes of inactivity.'); } catch (e) { /* ignore */ }
-    // Land on the index page (sign-in / register available there) rather than a
-    // forced sign-in screen, consistent with the unauthenticated-visit behavior.
-    window.location.assign('/');
+    // Replace history so Back cannot restore a cached authenticated workbench.
+    window.location.replace('/login');
   }, 5000); // check every 5s; server is the source of truth for the 3-minute window
 }
+
+// Browsers can restore a page from the back/forward cache without re-running
+// startup. Re-check the session whenever an app page comes back from bfcache.
+window.addEventListener('pageshow', async (event) => {
+  if (!event.persisted || !document.getElementById('page-content')) return;
+  try {
+    const me = await API.get('auth/me');
+    if (!me.user) window.location.replace('/login');
+  } catch (e) { /* ignore — normal navigation still enforces auth */ }
+});
 
 const PAGE_FEATURES = {
   apply: 'aiTailoring',
@@ -4426,7 +4435,7 @@ function showAuthScreen(message) {
     try { sessionStorage.setItem('authNotice', message); } catch (e) { /* ignore */ }
   }
   if (!location.pathname.startsWith('/login') && !location.pathname.startsWith('/register')) {
-    window.location.assign('/');
+    window.location.replace('/');
   }
 }
 
@@ -4502,8 +4511,9 @@ async function logoutUser() {
   sessionRemembered = false;
   renderAccountPanel();
   applyAccessRules();
-  // Land on the index page (offers sign-in / register) rather than a forced sign-in screen.
-  window.location.assign('/');
+  // Replace the current history entry so the browser Back button cannot return
+  // to a cached, still-previously-authenticated workbench page.
+  window.location.replace('/login');
 }
 
 /**

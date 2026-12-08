@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest a scoped improvement to the job-search workflow
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which problem does this solve for a job seeker?
+      description: "Prefer concrete pain points over tool names."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you change?
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: What did you consider instead?
+    validations:
+      required: false
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Project principles
+      options:
+        - label: This does not auto-submit applications on a user's behalf
+          required: false
+        - label: This does not invent CV facts or metrics
+          required: false
+        - label: This keeps warnings visible and user-controlled
+          required: false
+  - type: textarea
+    id: scope
+    attributes:
+      label: Smallest useful first version
+    validations:
+      required: false

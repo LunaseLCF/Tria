@@ -1,6 +1,6 @@
 module.exports = {
   apps: [{
-    name: 'ai-job-search',
+    name: 'tria',
     script: './server/index.js',
     exec_mode: 'fork',
     instances: 1,

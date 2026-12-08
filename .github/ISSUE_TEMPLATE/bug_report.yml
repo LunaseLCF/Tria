@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in the app does not behave as documented
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste real CVs, job applications, API keys or session tokens.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: A clear description of the behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Paste a posting with ...
+        3. Click ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Job fit / matching
+        - CV or cover letter
+        - Interview prep
+        - Tracker
+        - LLM config
+        - Auth / account
+        - Job search / parsing
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Node 20, npm run dev, Windows"
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant console output
+      render: shell
+    validations:
+      required: false

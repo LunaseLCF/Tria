@@ -57,8 +57,8 @@ function register(api, ctx) {
     const scenes = [
       { type: 'hook', stat: '100 → 4', caption: '每投出 100 份简历，平均只有 4 份换来回复',
         voice: '每投出一百份简历，平均只有四份能换来回复。问题，可能不在你，而在方法。' },
-      { type: 'title', title: 'AI Job Search', caption: '你的 AI 智能求职助手',
-        voice: '今天，认识 AI Job Search——把搜职位、匹配、投递、面试，一站式交给 AI。' },
+      { type: 'title', title: 'Tria', caption: '你的 AI 智能求职助手',
+        voice: '今天，认识 Tria——把搜职位、匹配、投递、面试，一站式交给 AI。' },
       { type: 'shot', page: 'search', title: '实时职位搜索', caption: 'RemoteOK · Arbeitnow · 自定义站点',
         voice: '实时抓取全球职位，按国家、城市和技能智能筛选，好机会不再错过。' },
       { type: 'shot', page: 'evaluate', title: '智能匹配度评分', caption: '让每一份投递都更有把握',
@@ -71,7 +71,7 @@ function register(api, ctx) {
         voice: 'AI 帮你预测面试问题，生成 STAR 案例和回答要点，从容应对每一场面试。' },
       { type: 'shot', page: 'salary', title: '薪资行情查询', caption: '亚太市场薪酬基准',
         voice: '模糊搜索公司，查询亚太地区薪资基准，谈薪时心里更有底。' },
-      { type: 'cta', title: '现在就开始', caption: 'AI Job Search · 让求职更聪明',
+      { type: 'cta', title: '现在就开始', caption: 'Tria · 让求职更聪明',
         voice: '搜索、匹配、简历、面试，一个工作台全部搞定。现在就开始，让 AI 助你拿到心仪的 Offer。' },
     ];
 
@@ -107,7 +107,7 @@ function register(api, ctx) {
       if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
 
       const tag = orientation === 'portrait' ? '9x16' : '16x9';
-      const output = path.join(VIDEO_DIR, `ai-job-search-ad-${language}-${tag}-${id}.mp4`);
+      const output = path.join(VIDEO_DIR, `tria-ad-${language}-${tag}-${id}.mp4`);
       const config = {
         baseUrl: `http://127.0.0.1:${PORT}`,
         sid: createShotSession(req),
@@ -217,7 +217,7 @@ function register(api, ctx) {
     const stat = fs.statSync(job.output);
     res.writeHead(200, {
       'Content-Type': 'video/mp4',
-      'Content-Disposition': `attachment; filename="ai-job-search-ad-${job.language}.mp4"`,
+      'Content-Disposition': `attachment; filename="tria-ad-${job.language}.mp4"`,
       'Content-Length': stat.size,
       'Accept-Ranges': 'bytes',
     });

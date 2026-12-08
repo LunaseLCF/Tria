@@ -8,10 +8,10 @@
   <meta name="description" content="Search live jobs, match listings to your profile, track applications, and generate tailored CVs and interview prep in one workspace.">
   <meta name="theme-color" content="#f3f1ec">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="AI Job Search — your career assistant">
+  <meta property="og:title" content="Tria — your career assistant">
   <meta property="og:description" content="Search live jobs, match listings to your profile, track applications, and prepare interviews in one workspace.">
-  <title>AI Job Search — career assistant</title>
-  <link rel="icon" href="/favicon.ico">
+  <title>Tria — career assistant</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script src="/js/device.js"></script>
   <script src="/js/form-validation.js"></script>
   <link rel="stylesheet" href="/css/tokens.css">
@@ -25,7 +25,7 @@
       <button class="mobile-menu-btn" type="button" onclick="toggleMobileNav()" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
-      <span class="mobile-brand">AI Job Search</span>
+      <span class="mobile-brand">Tria</span>
       <span class="mobile-page" id="mobile-page-label">Dashboard</span>
     </header>
     <div class="sidebar-scrim" id="sidebar-scrim" onclick="closeMobileNav()" aria-hidden="true"></div>
@@ -36,11 +36,13 @@
         <div class="logo">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 100 100" fill="none">
-              <circle cx="50" cy="50" r="42" stroke="var(--accent-3)" stroke-width="7"/>
-              <path d="M31 51 45 65 70 36" stroke="var(--accent-3)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M50 18 82 76H18L50 18Z" stroke="var(--accent-3)" stroke-width="7" stroke-linejoin="round"/>
+              <circle cx="50" cy="18" r="6" fill="var(--accent-3)"/>
+              <circle cx="82" cy="76" r="6" fill="var(--accent-3)"/>
+              <circle cx="18" cy="76" r="6" fill="var(--accent-3)"/>
             </svg>
           </span>
-          <span>AI Job Search</span>
+          <span>Tria</span>
         </div>
         <button class="mobile-close-btn" type="button" onclick="closeMobileNav()" aria-label="Close navigation">&times;</button>
       </div>
@@ -142,7 +144,7 @@
   <div id="auth-overlay" class="auth-overlay" style="display:none">
     <div class="auth-card">
       <h2 id="auth-title">Sign in</h2>
-      <p class="auth-subtitle">AI Job Search</p>
+      <p class="auth-subtitle">Tria</p>
       <div id="auth-error" class="alert alert-danger" style="display:none"></div>
       <form id="auth-form" onsubmit="submitAuth(event)">
         <div class="error-summary" id="authErrorSummary" hidden></div>
@@ -169,6 +171,6 @@
     // Set the saved language before the app renders its first page.
     if (window.initI18n) initI18n();
   </script>
-  <script src="/js/app.js?v=1796480004"></script>
+  <script src="/js/app.js?v=1796745668"></script>
 </body>
 </html>

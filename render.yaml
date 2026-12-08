@@ -14,7 +14,7 @@ services:
       - key: CHROME_PATH
         value: /usr/bin/chromium
       - key: DATABASE_PATH
-        value: /app/data/careercompass.sqlite
+        value: /app/data/tria.sqlite
       - key: NETLIFY_SITE_ID
         sync: false
       - key: NETLIFY_BLOBS_TOKEN

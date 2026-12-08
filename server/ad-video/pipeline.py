@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AI Job Search -- automated product-demo ad video pipeline.
+Tria -- automated product-demo ad video pipeline.
 
 Stages:
   1. Screenshot the REAL running app with Playwright (system Chrome/Edge).
@@ -49,8 +49,8 @@ def progress(pct, stage, detail=""):
 DEFAULT_SCENES = [
     {"type": "hook", "stat": "100 → 4", "caption": "每投出 100 份简历，平均只有 4 份换来回复",
      "voice": "每投出一百份简历，平均只有四份能换来回复。问题，可能不在你，而在方法。"},
-    {"type": "title", "title": "AI Job Search", "caption": "你的 AI 智能求职助手",
-     "voice": "今天，认识 AI Job Search——把搜职位、匹配、投递、面试，一站式交给 AI。"},
+    {"type": "title", "title": "Tria", "caption": "你的 AI 智能求职助手",
+     "voice": "今天，认识 Tria——把搜职位、匹配、投递、面试，一站式交给 AI。"},
     {"type": "shot", "page": "search", "title": "实时职位搜索", "caption": "RemoteOK · Arbeitnow · 自定义站点",
      "voice": "实时抓取全球职位，按国家、城市和技能智能筛选，好机会不再错过。"},
     {"type": "shot", "page": "evaluate", "title": "智能匹配度评分", "caption": "让每一份投递都更有把握",
@@ -63,7 +63,7 @@ DEFAULT_SCENES = [
      "voice": "AI 帮你预测面试问题，生成 STAR 案例和回答要点，从容应对每一场面试。"},
     {"type": "shot", "page": "salary", "title": "薪资行情查询", "caption": "亚太市场薪酬基准",
      "voice": "模糊搜索公司，查询亚太地区薪资基准，谈薪时心里更有底。"},
-    {"type": "cta", "title": "现在就开始", "caption": "AI Job Search · 让求职更聪明",
+    {"type": "cta", "title": "现在就开始", "caption": "Tria · 让求职更聪明",
      "voice": "搜索、匹配、简历、面试，一个工作台全部搞定。现在就开始，让 AI 助你拿到心仪的 Offer。"},
 ]
 
@@ -269,7 +269,7 @@ def compose_scene(workdir, idx, image, title, caption, voice_path, shots, total,
             # Subtitle centered in the bottom dark panel (UI ends at ~497).
             cap_y = 860
             cta_txt = os.path.join(workdir, f"cta_{idx:02d}.txt")
-            write_text(cta_txt, "AI Job Search · 让求职更聪明")
+            write_text(cta_txt, "Tria · 让求职更聪明")
             filters.append(
                 f"drawtext=fontfile='{FONT}':textfile=cap_{idx:02d}.txt:fontcolor=white:fontsize={cap_size}:"
                 f"x=(w-text_w)/2:y={cap_y}:box=1:boxcolor=black@0.3:boxborderw=14"
@@ -353,7 +353,7 @@ def main():
             if stype == "shot":
                 image = shots.get(s.get("page"))
                 if not image:
-                    image = make_card(workdir, f"missing_{i}", s.get("title", "AI Job Search"),
+                    image = make_card(workdir, f"missing_{i}", s.get("title", "Tria"),
                                       s.get("caption", ""), kind="title", orientation=orientation)
             else:
                 image = make_card(workdir, f"{stype}_{i}", s.get("title", ""), s.get("caption", ""),
