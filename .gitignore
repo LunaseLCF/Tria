@@ -14,7 +14,13 @@ node_modules/
 public/_redirects
 
 # Local app data — machine-generated and personal. Never publish.
+# Exception: data/seed/careercompass.sqlite is a SANITIZED public seed — schema
+# plus non-personal benchmark data only. No users, sessions, tokens, API keys
+# or resumes. Regenerate from a local DB with DELETE + VACUUM before publishing.
 data/*
+!data/seed/
+data/seed/*
+!data/seed/careercompass.sqlite
 !data/salary_data.json
 
 # SQLite database (including WAL/SHM sidecars). Stored on the host persistent disk.
@@ -74,3 +80,4 @@ __pycache__/
 # data (SQLite DB, LLM API keys, sessions, .xlsx rosters, .env). Never publish.
 release 1.0.4/
 release 1.0.5/
+release 1.0.6/

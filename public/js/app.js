@@ -1273,6 +1273,24 @@ async function runCVDoctor() {
     return;
   }
   window._cvDoctorData = data;
+
+  // Keep the fit verdict next to the saved application. Uses the job-fit
+  // engine's score and verdict tone; falls back to the diagnosis score.
+  if (selVal !== undefined && selVal !== '') {
+    try {
+      let score = Number.isFinite(data.jd?.score) ? data.jd.score : null;
+      let tone = jobFitTone(score);
+      const fit = await API.post(`job-fit?ai=0&lang=${encodeURIComponent(lang)}`, body);
+      if (fit && Number.isFinite(fit.score)) {
+        score = fit.score;
+        tone = fit.verdict?.tone || jobFitTone(score);
+      }
+      if (score !== null) {
+        await API.post('tracker/fit', { trackerIndex: selVal, score, tone });
+      }
+    } catch (e) { /* persisting the verdict is advisory; keep the analysis visible */ }
+  }
+
   results.innerHTML = cvDoctorResultsHtml(data);
 }
 
@@ -1280,6 +1298,36 @@ function jobFitEvidenceHtml(ev) {
   if (!ev) return '';
   return `<div style="font-size:12px;color:var(--muted);margin-top:3px">
     ${escapeHtml(tr('Source:'))} ${escapeHtml(ev.source)} · ${escapeHtml(tr('Your evidence:'))} <span style="color:var(--text)">“${escapeHtml(ev.quote)}”</span>
+  </div>`;
+}
+
+// Fourteen days after applying is a useful, non-blocking nudge. Nothing is
+// changed in stored data; this only computes a reminder from the entry date.
+function followUpCell(t) {
+  const base = t.applied_date || t.date || t.last_touched || '';
+  const shown = t.next_followup || '-';
+  if (!base) return shown;
+  const dueDate = new Date(base);
+  if (Number.isNaN(dueDate.getTime())) return shown;
+  dueDate.setDate(dueDate.getDate() + 14);
+  const due = dueDate.toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const nudge = due <= today
+    ? `<div style="font-size:11px;margin-top:3px;color:#faad14">⚠ ${escapeHtml(tr('Follow-up overdue'))} ${due}</div>`
+    : '';
+  return `<div>${escapeHtml(shown)}</div>${nudge}`;
+}
+
+function postingWarningsHtml(warnings) {
+  if (!Array.isArray(warnings) || !warnings.length) return '';
+  const items = warnings.map(w => {
+    const detail = Array.isArray(w.detail) && w.detail.length
+      ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(w.detail.join(' · '))}</div>`
+      : '';
+    return `<div style="padding:5px 0">⚠ ${escapeHtml(tr(w.message))}${detail}</div>`;
+  }).join('');
+  return `<div class="alert alert-warning" style="margin-bottom:12px">
+    <div style="font-weight:600">${escapeHtml(tr('Job posting check'))}</div>${items}
   </div>`;
 }
 
@@ -1294,6 +1342,7 @@ function jobFitResultsHtml(data) {
   const softGaps = gaps.filter(g => g.severity === 'soft');
   const tone = (data.verdict && data.verdict.tone) || 'mixed';
   const verdictHtml = `
+    ${postingWarningsHtml(data.postingWarnings)}
     <div class="card" style="border-color:var(--accent);margin-bottom:16px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div style="font-size:16px;font-weight:600">${escapeHtml(tr('Verdict'))}</div>
@@ -1565,7 +1614,7 @@ function cvDoctorResultsHtml(data) {
        </div>`
     : '';
 
-  return jdCard + evCard + parseCard + actionsHtml + aiInsight;
+  return postingWarningsHtml(data.postingWarnings) + jdCard + evCard + parseCard + actionsHtml + aiInsight;
 }
 
 // ============ Apply Workflow ============
@@ -1860,7 +1909,7 @@ async function renderTracker() {
     <div class="table-container">
       ${tracker.length === 0 ? `<div class="empty-state">${escapeHtml(tr('No applications tracked yet.'))}</div>` :
         `<table>
-          <tr><th>${escapeHtml(tr('Date'))}</th><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('Role'))}</th><th>${escapeHtml(tr('Channel'))}</th><th>${escapeHtml(tr('Contact'))}</th><th>${escapeHtml(tr('Status'))}</th><th>${escapeHtml(tr('Deadline'))}</th><th>${escapeHtml(tr('Follow-up'))}</th><th>${escapeHtml(tr('Rej. Reason'))}</th><th>${escapeHtml(tr('Actions'))}</th></tr>
+          <tr><th>${escapeHtml(tr('Date'))}</th><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('Role'))}</th><th>${escapeHtml(tr('Channel'))}</th><th>${escapeHtml(tr('Contact'))}</th><th>${escapeHtml(tr('Status'))}</th><th>${escapeHtml(tr('Fit'))}</th><th>${escapeHtml(tr('Deadline'))}</th><th>${escapeHtml(tr('Follow-up'))}</th><th>${escapeHtml(tr('Rej. Reason'))}</th><th>${escapeHtml(tr('Actions'))}</th></tr>
           ${tracker.map((t, i) => `<tr>
             <td>${t.date || '-'}</td>
             <td>${t.company || '-'}</td>
@@ -1868,8 +1917,16 @@ async function renderTracker() {
             <td>${escapeHtml(tr(t.channel || '-'))}</td>
             <td style="font-size:12px;color:var(--muted)">${escapeHtml((t.contact_name||'')+(t.company_email?' '+t.company_email:''))}</td>
             <td><span class="badge badge-${t.status || 'drafted'}">${escapeHtml(tr(t.status || '-'))}</span></td>
+            <td>${(() => {
+              if (t.fit_score === '' || t.fit_score === undefined || t.fit_score === null) return '-';
+              const n = Number(t.fit_score);
+              const low = Number.isFinite(n) && n < 35;
+              return `<span class="badge ${low ? 'badge-rejected' : 'badge-active'}">${escapeHtml(String(t.fit_score))}/100</span>` +
+                `${low ? `<div style="font-size:11px;margin-top:3px;color:#faad14">⚠ ${escapeHtml(tr('Not worth applying'))}</div>` : ''}` +
+                `${t.fit_tone ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(tr(t.fit_tone))}</div>` : ''}`;
+            })()}</td>
             <td>${t.deadline || '-'}</td>
-            <td>${t.next_followup || (t.last_touched || '-')}</td>
+            <td>${followUpCell(t)}</td>
             <td style="font-size:11px;color:var(--muted)">${escapeHtml((t.rejection_stage?t.rejection_stage+' | ':'')+(t.rejection_reason||''))}</td>
             <td>
               ${t.cv_latex ? `<button class="btn btn-secondary btn-sm" onclick="viewCV(${i})" title="${escapeHtml(tr('View generated CV'))}">📄</button>` : ''}
@@ -2508,12 +2565,17 @@ async function renderLLMConfig() {
   const models = config.models || [];
   const active = config.activeModelId || 'auto';
 
+  // A private model cannot be the workspace-wide active model: other members
+  // would not be allowed to use it. Keep those options visible but disabled.
   const options = `<option value="auto"${active === 'auto' ? ' selected' : ''}>${escapeHtml(tr('AUTO - try models in order'))}</option>` +
-    models.map(m => `<option value="${escapeHtml(m.id)}"${active === m.id ? ' selected' : ''}>${escapeHtml(m.label || m.model)}</option>`).join('');
+    models.map(m => `<option value="${escapeHtml(m.id)}"${active === m.id ? ' selected' : ''}${m.visibility === 'private' ? ' disabled' : ''}>${escapeHtml(m.label || m.model)}${m.visibility === 'private' ? ' — ' + escapeHtml(tr('Private')) : ''}</option>`).join('');
 
   const rows = models.length ? models.map(m => {
     const canManage = m.canManage === true;
     const owner = m.ownerName || (m.ownerId === config.currentUserId ? tr('You') : '');
+    const visibility = m.visibility === 'private'
+      ? `<span class="badge badge-drafted" title="${escapeHtml(tr('Only you and the owner can see this model'))}">${escapeHtml(tr('Private'))}</span>`
+      : `<span class="badge badge-active" title="${escapeHtml(tr('Every member can see this model'))}">${escapeHtml(tr('Shared'))}</span>`;
     const actions = canManage
       ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
            <button class="btn btn-secondary btn-sm" onclick="editLLMModel('${escapeHtml(m.id)}')">${escapeHtml(tr('Edit'))}</button>
@@ -2524,7 +2586,7 @@ async function renderLLMConfig() {
     return `
       <div class="llm-model-card" data-model-id="${escapeHtml(m.id)}" style="padding:12px;margin-bottom:8px;background:var(--bg);border-radius:6px">
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
-          <div><strong>${escapeHtml(m.label || m.model)}</strong> <span class="llm-model-status">${llmModelStatusHtml(m)}</span>
+          <div><strong>${escapeHtml(m.label || m.model)}</strong> ${visibility} <span class="llm-model-status">${llmModelStatusHtml(m)}</span>
             <div style="font-size:12px;color:var(--muted)">${escapeHtml(m.provider)} · ${escapeHtml(m.model)}${m.baseUrl ? ' · ' + escapeHtml(m.baseUrl) : ''}</div>
             <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(tr('Added by:'))} ${escapeHtml(owner || tr('Unknown'))}${m.keyMasked ? ' · ' + escapeHtml(tr('API key hidden')) : ''}</div>
           </div>
@@ -2536,7 +2598,7 @@ async function renderLLMConfig() {
 
   document.getElementById('page-content').innerHTML = `
     <h1 class="page-title">LLM Config <span id="llm-health-badge"><span class="badge badge-draft" style="margin-left:8px">${escapeHtml(tr('Checking...'))}</span></span></h1>
-    <p class="page-subtitle">${escapeHtml(tr('All models are visible to everyone. Only the person who added a model can edit, test or remove it.'))}</p>
+    <p class="page-subtitle">${escapeHtml(tr('Models added by the owner are visible to everyone. Models added by other members are visible only to that member and the owner. Only the creator can edit, test or remove a model.'))}</p>
 
     <div class="card">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Active Model'))}</div></div>
@@ -2579,7 +2641,7 @@ async function renderLLMConfig() {
       <div class="card-header"><div class="card-title">${escapeHtml(tr('Saved Configurations'))}</div></div>
       <div style="padding:16px">
         <p style="font-size:12px;color:var(--muted);margin:0">${escapeHtml(tr('Configuration storage path:'))} <code>${escapeHtml(config.storagePath || 'data/llm-config.json')}</code></p>
-        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">${escapeHtml(tr('Models are shared across this workspace. You can see every model, but only models you added can be edited, tested or removed. Other users’ API keys are hidden.'))}</p>
+        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">${escapeHtml(tr('Models you add are shared with every member. Private models added by other members are visible only to their creator and to you. Only the creator can edit, test or remove a model, and other users’ API keys are hidden.'))}</p>
       </div>
     </div>` : ''}
   `;
@@ -3721,6 +3783,13 @@ function showEnhanceComparisonModal() {
       <div class="cmp-modal-meta">
         <span class="badge ${pending.source === 'ai' ? 'badge-active' : 'badge-draft'}">${escapeHtml(pending.source === 'ai' ? tr('AI Suggested') : tr('Local Improvement'))}</span>
         ${pending.warning ? `<span class="cmp-warning">${escapeHtml(pending.warning)}</span>` : ''}
+        ${(pending.unverified || []).length ? `
+        <div class="cmp-warning" style="margin-top:8px">
+          <div style="font-weight:600">⚠ ${escapeHtml(tr('Unverified additions — accept only if they are true'))}</div>
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12px">
+            ${pending.unverified.map(u => `<li>${escapeHtml(u.field)}: <strong>${escapeHtml(u.text)}</strong> — ${escapeHtml(tr(u.reason))}</li>`).join('')}
+          </ul>
+        </div>` : ''}
       </div>
       <div id="enhance-compare-body" class="cmp-body">${enhanceComparisonBodyHtml()}</div>
       <div class="cmp-footer" id="enhance-compare-actions"></div>
@@ -3814,6 +3883,7 @@ async function enhanceProfileWithAI() {
       changes: result.changes || [],
       source: result.source,
       warning: result.warning || '',
+      unverified: result.unverified || [],
     };
     const count = diffProfileDetails(original, result.profile).length;
     if (count) {

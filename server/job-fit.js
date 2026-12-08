@@ -327,26 +327,36 @@ function analyze({ profile, posting, postingAnalysis }) {
   const hasSkillData = units.some(u => u.kind === 'skill');
   const hasExperienceData = units.some(u => u.kind === 'bullet');
 
-  // 1) Each required competency: find evidence, gap, or undeterminable.
-  skills.forEach(s => {
-    const tier = classifyCondition(s.name, postingText);
-    const ev = findEvidence(s.name, units);
+  // PASS 1 — JD only. Extract requirements and freeze their importance tiers
+  // before reading a single line of the candidate profile. `classifyCondition`
+  // looks only at the requirement text and the posting, never at the profile.
+  const requirements = skills.map(s => ({
+    name: s.name,
+    tier: classifyCondition(s.name, postingText),
+  }));
+
+  // PASS 2 — profile only. Decide match / gap / unknown from the evidence index.
+  // Tiers frozen in pass 1 are never recomputed or downgraded here: a missing
+  // skill does not turn a must-have into a bonus, and a weak match does not
+  // promote a preferred item into a hard requirement.
+  requirements.forEach(({ name, tier }) => {
+    const ev = findEvidence(name, units);
     if (ev && ev.provenByExperience) {
-      matches.push({ type: 'strong', tier, requirement: s.name, source: ev.source, quote: ev.quote,
+      matches.push({ type: 'strong', tier, requirement: name, source: ev.source, quote: ev.quote,
         reason: '技能在简历里有真实经历佐证' });
     } else if (ev) {
-      matches.push({ type: 'listed', tier, requirement: s.name, source: ev.source, quote: ev.quote,
+      matches.push({ type: 'listed', tier, requirement: name, source: ev.source, quote: ev.quote,
         reason: '技能栏有列出，但缺少项目经历佐证' });
     } else if (!hasSkillData && !hasExperienceData) {
-      unknowns.push({ requirement: s.name, tier,
+      unknowns.push({ requirement: name, tier,
         reason: 'JD 要求此项，但你的档案里既没有技能记录也没有工作经历——无法判断你是否具备',
         fix: '先在 Profile 里填写技能和至少一段工作经历，之后才能判断这一项' });
     } else if (tier === 'wishlist') {
       // Optional/superior skill: always put in a separate "bonus" list, not gaps.
-      matches.push({ type: 'optional', tier, requirement: s.name, source: null, quote: null,
+      matches.push({ type: 'optional', tier, requirement: name, source: null, quote: null,
         reason: '这是加分项，非硬性要求；有更好，没有也不影响匹配' });
     } else {
-      gaps.push({ severity: 'soft', tier, requirement: s.name,
+      gaps.push({ severity: 'soft', tier, requirement: name,
         reason: 'JD 要求此项，但你的档案里找不到相关技能或经历',
         fix: '只有当你确实做过时，才把相关经历或技能补进档案；不要编造' });
     }
@@ -506,24 +516,28 @@ function classifyCondition(text, postingText) {
   for (const pat of SOFT_SKILL_PATTERNS) {
     if (pat.test(text)) return 'interview';
   }
-  // 3) Look at the raw posting for preference context around this token.
+  // 3) Look at the raw posting for preference context around this requirement.
+  //    Match by any alias of the competency, not only by its internal family
+  //    label: a JD says "data analysis" while our name is "Data Analysis &
+  //    Reporting". Context is bounded by punctuation so a preference on one
+  //    item does not leak onto the next item in the list.
   if (postingText) {
-    const esc = String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     try {
-      const re = new RegExp(`${esc}\\s*(?:,|；|,|、)`, 'gi');
+      const re = competencyRegex(text);
+      re.lastIndex = 0;
       let m;
       while ((m = re.exec(postingText)) !== null) {
-        const after = postingText.slice(m.index + m[0].length, m.index + m[0].length + 40);
-        if (/(优先|加分|nice to have|bonus|plus)/i.test(after)) return 'wishlist';
+        if (!m[0]) { re.lastIndex++; continue; }
+        const before = postingText.slice(Math.max(0, m.index - 60), m.index);
+        const after = postingText.slice(m.index + m[0].length, m.index + m[0].length + 60);
+        const clauseBefore = before.split(/[,;，；。.!?\n]/).pop() || '';
+        const clauseAfter = after.split(/[,;，；。.!?\n]/)[0] || '';
+        const ctx = `${clauseBefore} ${clauseAfter}`;
+        if (/(优先|加分|prefer\w*|bonus|plus|nice\s*to\s*have|advantage|optional)/i.test(ctx)) return 'wishlist';
       }
-      // Also check preceding context: "... X required" vs "... X preferred"
-      const beforePat = new RegExp(`.{0,50}${esc}`, 'gi');
-      let bm;
-      while ((bm = beforePat.exec(postingText)) !== null) {
-        const ctx = bm[0];
-        if (/(优先|prefer|bonus|plus|nice to have|advantage|optional)/i.test(ctx)) return 'wishlist';
-      }
-    } catch (_) {}
+    } catch (_) {
+      // Keep the safe default below if alias matching cannot be constructed.
+    }
   }
   return 'hard';
 }
