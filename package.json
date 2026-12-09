@@ -1,7 +1,7 @@
 {
   "name": "tria",
   "version": "1.1.0",
-  "description": "AI-powered job search assistant with profile matching, salary lookup, and tracker",
+  "description": "Find the role. Judge the fit. Prep the interview. Evidence-based job search workspace with no auto-apply.",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

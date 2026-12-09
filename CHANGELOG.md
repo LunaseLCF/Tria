@@ -26,6 +26,9 @@ Notable changes to this repository. This file describes the public code, not any
 - Browser cookie captures removed from git tracking and ignored.
 - Product renamed from `AI Job Search` to **Tria** across the UI, docs, emails and browser extension. The working DB and committed seed are now `tria.sqlite`; the old `careercompass.sqlite` is kept only as a local backup.
 - Logout now replaces the history entry and re-checks the session when a page is restored from the browser back/forward cache, so the Back button can no longer show a cached authenticated workbench.
+- `package.json` description now states the Tria positioning (`Find the role. Judge the fit. Prep the interview.`).
+- `/favicon.ico` now serves the Tria mark (`public/favicon.svg`) instead of a hard-coded legacy three-bar icon.
+- Removed the duplicated top-level `assets/` directory (identical to `public/assets/`) and the redundant `login_page` file (identical to `login_page_ref.jpg`), cutting ~1600 duplicate tracked files.
 
 ## 1.1.0
 

@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100" role="img" aria-label="Tria">
-  <title>Tria</title>
-  <rect x="2" y="2" width="96" height="96" rx="24" fill="#12333f"/>
-  <path d="M50 22 78 72H22L50 22Z" fill="none" stroke="#7ff0d0" stroke-width="7" stroke-linejoin="round"/>
-  <circle cx="50" cy="22" r="6" fill="#7ff0d0"/>
-  <circle cx="78" cy="72" r="6" fill="#7ff0d0"/>
-  <circle cx="22" cy="72" r="6" fill="#7ff0d0"/>
-</svg>

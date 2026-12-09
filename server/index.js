@@ -5159,8 +5159,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/favicon.ico') {
-    res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
-    return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b1029"/><path d="M18 22h28v6H18zm0 12h20v6H18zm0 12h14v6H18z" fill="#35e6ff"/></svg>');
+    // Serve the same Tria mark used by the pages (/favicon.svg), so browsers
+    // that request the legacy .ico path never see the old three-bar icon.
+    return sendFile(res, path.join(ROOT, 'public', 'favicon.svg'), 'image/svg+xml');
   }
 
   // The user registry must never be public. Owners use /api/admin/users.xlsx.
