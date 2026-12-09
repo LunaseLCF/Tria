@@ -22,6 +22,8 @@ flowchart LR
 
 **Storage.** `server/store.js` owns the SQLite schema at `data/tria.sqlite`. It covers users, sessions, profiles, documents, usage and LLM config. `server/neon.js` optionally mirrors writes to Postgres; `server/blob-sync.js` optionally snapshots the SQLite file to Netlify Blobs. Local SQLite is the source of truth for synchronous reads.
 
+**Recovery.** Because the mirror is one-way, a host that starts with an empty disk would otherwise publish an empty workspace over the only good copy. Two guards prevent that. On boot, `neon.restoreSync()` rebuilds the SQLite file from the mirror when it has no users, before auth creates a fresh owner account. On write, `runSync()` refuses to mirror a database with no users. Set `DATABASE_URL` on the host for both to apply; sessions are never restored, so users sign in again after a recovery.
+
 **Analysis.** `server/job-fit.js` produces fit evidence. `server/cv-scoring.js` and `server/cv-tailoring.js` handle keyword coverage and document tailoring. `server/posting-guard.js` cleans untrusted posting text. Resume upload uses a Python subprocess for PDF/DOCX extraction.
 
 **AI.** `callLLM()` reads the shared config owned by `owner`, filters to models the current user may see, then tries them in saved order in `auto` mode. It records per-model success/failure status. A model that is hidden from a user is never a candidate for that user's call.

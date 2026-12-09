@@ -15,6 +15,15 @@ services:
         value: /usr/bin/chromium
       - key: DATABASE_PATH
         value: /app/data/tria.sqlite
+      # Cloud mirror. When the container disk comes back empty, the app rebuilds
+      # from this database before creating a new owner account. Set both values
+      # in the Render dashboard; never commit the connection string.
+      - key: DATABASE_URL
+        sync: false
+      # Password for the owner account that is created only on a truly empty
+      # database. Set it in the dashboard so the default never applies.
+      - key: BOOTSTRAP_PASSWORD
+        sync: false
       - key: NETLIFY_SITE_ID
         sync: false
       - key: NETLIFY_BLOBS_TOKEN

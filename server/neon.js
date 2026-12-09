@@ -3,6 +3,7 @@
 // LLM config, profile data and related records survive host restarts.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { Pool } = require('pg');
 const Database = require('better-sqlite3');
 
@@ -10,6 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 const DB_PATH = process.env.DATABASE_PATH || path.join(DATA_DIR, 'tria.sqlite');
 const ENV_FILE = path.join(ROOT, '.env');
+const RESTORE_WORKER = path.join(__dirname, 'neon-restore.mjs');
 
 const TABLES = [
   'users',
@@ -191,6 +193,11 @@ let syncChain = Promise.resolve();
 async function runSync() {
   const activePool = getPool();
   if (!activePool) return { skipped: true, reason: 'DATABASE_URL not configured' };
+  // The mirror replaces whole tables, so pushing an empty workspace would
+  // destroy the only surviving copy. Skip until there is something real.
+  if (localUserCount() <= 0) {
+    return { skipped: true, reason: 'local database has no users; refusing to overwrite the cloud mirror' };
+  }
   const data = readSqlite();
   const counts = {};
   const client = await activePool.connect();
@@ -280,6 +287,46 @@ async function neonStats() {
   return { ok: true, counts };
 }
 
+// ---------- cloud -> local recovery ----------
+// The runtime sync above is one-way (SQLite replaces Neon). If the host comes
+// up with an empty disk, pushing first would wipe the only good copy, so this
+// runs before the app opens the database and only when there are no local
+// users. The heavy lifting lives in neon-restore.mjs so it can run
+// synchronously via a child process before auth bootstraps an owner account.
+function localUserCount() {
+  if (!fs.existsSync(DB_PATH)) return -1;
+  let db;
+  try {
+    db = new Database(DB_PATH, { readonly: true });
+    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get();
+    if (!table) return -1;
+    return db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  } catch (e) {
+    return -1;
+  } finally {
+    if (db) db.close();
+  }
+}
+
+function restoreSync() {
+  if (!enabled()) return { skipped: true, reason: 'DATABASE_URL not configured' };
+  const existing = localUserCount();
+  if (existing > 0) return { skipped: true, reason: `local database already has ${existing} users` };
+  try {
+    const out = execFileSync(process.execPath, [RESTORE_WORKER], {
+      stdio: 'pipe',
+      timeout: 90000,
+      env: process.env,
+    });
+    return JSON.parse(String(out || '{}'));
+  } catch (e) {
+    const detail = String((e && (e.stdout || e.stderr)) || (e && e.message) || e).slice(0, 400);
+    let parsed = null;
+    try { parsed = JSON.parse(detail); } catch (err) { /* not JSON */ }
+    return parsed || { ok: false, error: detail };
+  }
+}
+
 async function close() {
   if (pool) await pool.end();
   pool = null;
@@ -293,5 +340,7 @@ module.exports = {
   syncNow,
   scheduleSync,
   neonStats,
+  restoreSync,
+  localUserCount,
   close,
 };

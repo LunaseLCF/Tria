@@ -7,9 +7,17 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 // Restore the SQLite file before auth/storage modules open it.
 require('./blob-sync').restoreSync();
+const neon = require('./neon');
+// If the host came back with an empty disk, rebuild from the cloud mirror
+// before auth creates a brand-new owner account with a default password.
+const neonRestore = neon.restoreSync();
+if (neonRestore && neonRestore.ok) {
+  console.log('[neon] local database restored from cloud mirror:', JSON.stringify(neonRestore.restored));
+} else if (neonRestore && !neonRestore.skipped) {
+  console.error('[neon] restore from cloud mirror failed:', neonRestore.error);
+}
 const auth = require('./auth');
 const store = require('./store');
-const neon = require('./neon');
 const jobProfile = require('./job-profile');
 const { sendResetEmail, mailConfig } = require('./mailer');
 const { ownerId } = auth.initAuth();
