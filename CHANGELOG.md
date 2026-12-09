@@ -10,7 +10,7 @@ Notable changes to this repository. This file describes the public code, not any
 - `server/posting-guard.js`: strips hidden HTML, invisible characters and Unicode tag characters; warns on instruction-like posting text without blocking.
 - `POST /api/tracker/fit`: stores fit score and tone with an application; tracker shows fit out of 100 and a **Not worth applying** hint for low scores.
 - 14-day follow-up nudge in the tracker based on the application date.
-- `unverified[]` warnings for new numbers, skills and goals proposed by AI profile enhancement.
+- `unverified[]` warnings for new numbers, skills and goals proposed by AI profile enhancement. New-number warnings now also show quantifiable dimensions (volume, time, money, rate, scope) and a basis reminder — verify from your own records or state the assumption, never keep a model-invented figure (English / ไทย / 中文).
 - Echo-trap prompt rules: hard keywords may be reused, voice words and slogans may not, and 5+ word lifts must be rewritten.
 - Interview prep consumes job-fit evidence and includes it in the cache key.
 - Documentation set: [docs/](docs/README.md), four [articles](docs/articles/), [中文索引](docs/zh/INDEX.md), contribution and security files.

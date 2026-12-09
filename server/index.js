@@ -1591,16 +1591,16 @@ function findUnverifiedEnhancements(original, enhanced) {
   const titles = new Set((Array.isArray(original?.experience) ? original.experience : [])
     .map(e => String(e?.title || e?.role || '').trim().toLowerCase()).filter(Boolean));
   const found = [];
-  const push = (field, text, reason) => {
+  const push = (field, text, reason, kind) => {
     const value = String(text || '').trim();
     if (value && !found.some(x => x.field === field && x.text === value)) {
-      found.push({ field, text: value.slice(0, 240), reason });
+      found.push({ field, text: value.slice(0, 240), reason, ...(kind ? { kind } : {}) });
     }
   };
   const checkNumbers = (field, value) => {
     if (typeof value !== 'string') return;
     (value.match(/\d[\d,.]*/g) || []).forEach(n => {
-      if (!sourceNumbers.has(n.replace(/,/g, ''))) push(field, n, 'This number is not in your original profile');
+      if (!sourceNumbers.has(n.replace(/,/g, ''))) push(field, n, 'This number is not in your original profile', 'number');
     });
   };
 

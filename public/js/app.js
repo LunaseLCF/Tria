@@ -3796,7 +3796,7 @@ function showEnhanceComparisonModal() {
         <div class="cmp-warning" style="margin-top:8px">
           <div style="font-weight:600">⚠ ${escapeHtml(tr('Unverified additions — accept only if they are true'))}</div>
           <ul style="margin:6px 0 0;padding-left:18px;font-size:12px">
-            ${pending.unverified.map(u => `<li>${escapeHtml(u.field)}: <strong>${escapeHtml(u.text)}</strong> — ${escapeHtml(tr(u.reason))}</li>`).join('')}
+            ${pending.unverified.map(u => `<li>${escapeHtml(u.field)}: <strong>${escapeHtml(u.text)}</strong> — ${escapeHtml(tr(u.reason))}${u.kind === 'number' ? `<div class="cmp-metric-hint" style="margin-top:5px;padding-left:10px;border-left:2px solid #faad14;font-size:11px;line-height:1.6;color:var(--muted)"><div>${escapeHtml(tr('Quantifiable dimensions you could add: volume (users / orders / tickets), time saved (hours / days), money (cost / revenue / budget), rate (conversion / error / SLA), scope (team / region).'))}</div><div>${escapeHtml(tr('Basis: use your own records, or state the assumption (e.g. weekly average × weeks). If you cannot verify the number, leave it out — never keep a model-invented figure.'))}</div></div>` : ''}</li>`).join('')}
           </ul>
         </div>` : ''}
       </div>
