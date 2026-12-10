@@ -758,7 +758,7 @@ async function searchWithIdealProfile() {
     const res = await API.post('jobs/search', { ...r.searchPayload, language: currentUILanguage() });
     const jobs = Array.isArray(res.jobs) ? res.jobs : [];
     out.innerHTML = jobs.length
-      ? `<div style="font-size:13px"><strong>${escapeHtml(tr('Found'))} ${jobs.length} ${escapeHtml(tr('jobs'))}</strong>` +
+      ? `<div style="font-size:13px"><strong>${escapeHtml(tr('Found {n} jobs').replace('{n}', String(jobs.length)))}</strong>` +
         jobs.slice(0, 10).map(j => `<div style="padding:6px 0;border-bottom:1px solid var(--border)">${escapeHtml(j.title || '')} · ${escapeHtml(j.company || '')} <span style="color:var(--muted)">${escapeHtml(j.location || '')}</span></div>`).join('') + '</div>'
       : `<div class="alert alert-info">${escapeHtml(tr('No matching jobs found. Try broader keywords.'))}</div>`;
   } catch (e) {
@@ -1329,6 +1329,8 @@ function localizeRequirement(req) {
   const raw = String(req || '');
   let m = raw.match(/^(\d+)\+ years of experience$/);
   if (m) return tr('{n}+ years of experience').replace('{n}', m[1]);
+  m = raw.match(/^(bachelor|master|phd|diploma) degree$/);
+  if (m) return tr('{level} degree').replace('{level}', tr(m[1]));
   m = raw.match(/^Age (.+)$/);
   if (m) return `${tr('Age')} ${m[1]}`;
   return tr(raw);
@@ -1539,6 +1541,11 @@ function cvDoctorResultsHtml(data) {
 
   // ---- Card helper ----
   const scoreBadge = (score, max = 100) => {
+    // A null score means "not measured" (e.g. no posting to compare against).
+    // Showing 0/100 would read as a bad result instead of an absent one.
+    if (score === null || score === undefined) {
+      return `<span style="color:var(--muted);font-weight:700;font-size:22px">—</span><span style="color:var(--muted)">/${max}</span>`;
+    }
     const pct = Math.round(score / max * 100);
     let color = '#52c41a';
     if (pct < 50) color = '#ff4d4f';
@@ -1569,7 +1576,7 @@ function cvDoctorResultsHtml(data) {
     <div class="card" style="margin-bottom:14px;border-left:4px solid #1677ff">
       ${cardTitle('🎯', escapeHtml(tr('JD-Match Score')), escapeHtml(tr('Keyword & skill coverage against this posting')))}
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-        <div>${scoreBadge(jd.score ?? 0)}</div>
+        <div>${scoreBadge(jd.score)}</div>
         <div><span class="badge ${jd.score >= 75 ? 'badge-active' : jd.score >= 55 ? 'badge-drafted' : 'badge-rejected'}">${escapeHtml(tr(jd.verdict || '?'))}</span></div>
       </div>
       ${(jd.missingSkills?.length || jd.missingKeywords?.length) ? `
@@ -1620,6 +1627,10 @@ function cvDoctorResultsHtml(data) {
   const criticalIssues = parseIssues.filter(i => i.severity === 'critical');
   const warningIssues = parseIssues.filter(i => i.severity === 'warning');
 
+  // Issue details arrive as English source sentences (some with a {section}
+  // placeholder) so one key covers every variant.
+  const issueText = (i) => tr(i.detail || i.code).replace('{section}', tr(i.section || ''));
+
   const parseCard = `
     <div class="card" style="margin-bottom:14px;border-left:4px solid ${criticalIssues.length ? '#ff4d4f' : warningIssues.length ? '#faad14' : '#52c41a'}">
       ${cardTitle('🛡️', escapeHtml(tr('Parse Safety')), escapeHtml(tr('Will your resume pass through ATS parsing?')))}
@@ -1634,12 +1645,12 @@ function cvDoctorResultsHtml(data) {
       ${criticalIssues.length ? `
       <div style="margin-top:8px">
         <div style="font-weight:600;color:#ff4d4f;margin-bottom:4px">🔴 ${escapeHtml(tr('Critical (fix before enhancing):'))}</div>
-        ${criticalIssues.map(i => `<div style="font-size:12px;color:#ff4d4f">• ${escapeHtml(tr(i.detail || i.code))}</div>`).join('')}
+        ${criticalIssues.map(i => `<div style="font-size:12px;color:#ff4d4f">• ${escapeHtml(issueText(i))}</div>`).join('')}
       </div>` : ''}
       ${warningIssues.length ? `
       <div style="margin-top:6px">
         <div style="font-weight:600;color:#faad14;margin-bottom:4px">🟡 ${escapeHtml(tr('Warnings:'))}</div>
-        ${warningIssues.map(i => `<div style="font-size:12px;color:#faad14">• ${escapeHtml(tr(i.detail || i.code))}</div>`).join('')}
+        ${warningIssues.map(i => `<div style="font-size:12px;color:#faad14">• ${escapeHtml(issueText(i))}</div>`).join('')}
       </div>` : ''}
       ${!criticalIssues.length && !warningIssues.length ? `
       <div style="font-size:12px;color:#52c41a;margin-top:6px">✅ ${escapeHtml(tr('No parse issues detected — your resume should pass ATS cleanly.'))}</div>` : ''}
@@ -1663,7 +1674,7 @@ function cvDoctorResultsHtml(data) {
           <li style="padding:6px 0;border-bottom:1px solid var(--stroke)">
             <strong>${actionIcon(a.code)} ${escapeHtml(tr(a.detail || a.code))}</strong>
             <span class="badge badge-active" style="margin-left:8px;font-size:11px">${a.lift || actionLift(a.code)}</span>
-            ${a.count != null ? ` <span style="color:var(--muted)">((${a.count} items)</span>` : ''}
+            ${a.count != null ? ` <span style="color:var(--muted)">${escapeHtml(tr('({n} items)').replace('{n}', String(a.count)))}</span>` : ''}
           </li>`).join('')}
       </ol>
     </div>` : '';
@@ -1677,7 +1688,9 @@ function cvDoctorResultsHtml(data) {
        </div>`
     : '';
 
-  return postingWarningsHtml(data.postingWarnings) + jdCard + evCard + parseCard + actionsHtml + aiInsight;
+  // aiHtml, not aiInsight: the raw field is undefined when no second opinion was
+  // requested, and `+ undefined` printed the word "undefined" under the actions.
+  return postingWarningsHtml(data.postingWarnings) + jdCard + evCard + parseCard + actionsHtml + aiHtml;
 }
 
 // ============ Apply Workflow ============

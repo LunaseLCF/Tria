@@ -256,13 +256,22 @@ function jdMatch(profile, posting, analysis) {
   const pText = norm(profileText(profile));
   const skillTerms = allSkillTerms(profile).map(s => norm(s.term));
 
+  // Keywords are tokenized in lower case, but a job posting writes "SAP" and
+  // "APICS CSCP". Report the surface form the reader actually sees, otherwise
+  // the gap list looks like noise the user has to decode.
+  const surfaceForm = (term) => {
+    const esc = String(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(^|[^A-Za-z])(${esc})(?![A-Za-z])`, 'i').exec(text);
+    return m ? m[2] : String(term);
+  };
+
   const matchedKeywords = [];
   const missingKeywords = [];
   keywords.slice(0, 30).forEach(k => {
     const term = norm(k.term || k);
     if (!term) return;
     const found = pText.includes(term) || skillTerms.some(s => s.includes(term) || term.includes(s));
-    (found ? matchedKeywords : missingKeywords).push(k.term || k);
+    (found ? matchedKeywords : missingKeywords).push(surfaceForm(k.term || k));
   });
 
   const matchedSkills = [];
@@ -332,8 +341,11 @@ function parseability(profile, latex) {
     const expected = ['experience', 'education', 'skills'];
     expected.forEach(exp => {
       if (!sectionNames.some(s => norm(s).includes(exp))) {
+        // The detail is a translation template: the client substitutes {section}
+        // with the localized section name, so the sentence stays one key.
         issues.push({ severity: 'info', code: 'section-' + exp, fix: 'standard-sections',
-          detail: `No standard "${exp}" section heading detected — use conventional section names so parsers classify content correctly.` });
+          section: exp,
+          detail: 'No standard "{section}" section heading detected — use conventional section names so parsers classify content correctly.' });
       }
     });
   } else {
