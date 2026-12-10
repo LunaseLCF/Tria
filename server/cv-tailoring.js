@@ -22,6 +22,7 @@ no nor not of on once only or other our ours out over own same she should so som
 than that the their theirs them themselves then there these they this those through to
 too under until up very was we were what when where which while who whom why will with
 you your yours will would etc per pro plus
+hands hand environment managing developing advantage category record track proven
 work working role roles job position company team team teams staff year years
 experience required requirement requirements include includes including ability strong
 good excellent looking seek seeking new using use used within across about apply
@@ -67,13 +68,35 @@ const SKILL_SYNONYMS = [
   ['Cost Control & Contract Negotiation', /\b(cost control|budget|costing|negotiation|negotiat(e|ing)|contract|pricing|profitability|purchase)\b/gi],
   ['Quality Assurance & Compliance', /\b(quality assurance|quality control|\bqa\b|\bqc\b|compliance|standards|iso|inspection)\b/gi],
   ['Cross-Cultural Communication', /\b(cross-cultural|multilingual|bilingual|mandarin|chinese|english|thai|malay|vietnamese|interpret|translation)\b/gi],
-  ['Team Leadership', /\b(team leader|team lead|leadership|supervis(e|ing|or)|manage a team|people management|mentor)\b/gi],
+  ['Team Leadership', /\b(team leader|team lead|team leadership|leadership of|supervis(e|ing|or)|people management|mentor)\b|\b(?:manage|managing|managed|lead|leading|led)\s+(?:and\s+\w+\s+)?(?:a\s+)?team\b|\bteam\s+(?:management|leadership)\b/gi],
   ['Data Analysis & Reporting', /\b(data analysis|analytics|reporting|dashboard|excel|data warehousing|business intelligence|power bi)\b/gi],
   ['IT & Process Improvement', /\b(programming|software|developer|coding|debugging|systems|process improvement|automation|erp|it support)\b/gi],
   ['Inventory & Purchasing', /\b(inventory|stock|purchasing|order fulfilment|warehouse|materials)\b/gi],
   ['Customer Gifting & Engagement Programs', /\b(gifting|loyalty|customer program|customer engagement|premium customer|client visit)\b/gi],
   ['Exhibition & Event Coordination', /\b(exhibition|trade show|event coordination|annual event|conference)\b/gi],
 ];
+
+// Chinese aliases per competency family. Without these, a Chinese posting matched
+// no family at all (`postingSkills` was built from English regexes only), so the
+// requirement list came back nearly empty and the fit score was meaningless.
+// `\b` does not work around CJK, so these are plain alternatives.
+const CN_SYNONYMS = {
+  'International Trade & Export Operations': /进出口|国际贸易|报关|货运|物流单证|跨境|外贸/gi,
+  'Supply Chain & Supplier Management': /供应链|物流|采购|供应商|分销|仓储|运输/gi,
+  'Commercial Sales & Business Development': /销售|业务拓展|商务|营收|新业务|客户开发|业绩/gi,
+  'Key Account & Customer Relationship Management': /大客户|客户关系|客户维护|客服|客户经理|客户沟通/gi,
+  'Project Coordination & Delivery': /项目管理|项目协调|项目交付|统筹|项目策划|项目执行/gi,
+  'Marketing & Social Media': /市场营销|营销|社交媒体|内容运营|品牌|市场调研|推广/gi,
+  'Cost Control & Contract Negotiation': /成本控制|预算|报价|谈判|合同|定价|盈利能力/gi,
+  'Quality Assurance & Compliance': /质量|品控|质检|合规|检验|体系认证/gi,
+  'Cross-Cultural Communication': /跨文化|多语言|双语|翻译|口译/gi,
+  'Team Leadership': /团队负责人|带领团队|团队领导|团队管理|管理团队|人员管理|带教|指导下属/gi,
+  'Data Analysis & Reporting': /数据分析|数据看板|报表|商业智能|数据仓库/gi,
+  'IT & Process Improvement': /编程|软件开发|流程改进|自动化|系统实施/gi,
+  'Inventory & Purchasing': /库存|仓储|采购|物料|订单履行|补货/gi,
+  'Customer Gifting & Engagement Programs': /礼品|客户活动|会员|客户参与|贵宾|客户拜访/gi,
+  'Exhibition & Event Coordination': /展会|展览|活动策划|年会|展销/gi,
+};
 
 function norm(s) {
   return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -94,10 +117,55 @@ function countMatches(text, re) {
   return m ? m.length : 0;
 }
 
+/** Occurrences of a competency family in a text, counting English and Chinese aliases. */
+function familyHits(text, name) {
+  const en = SKILL_SYNONYMS.find(([n]) => n === name);
+  let hits = en ? countMatches(text, en[1]) : 0;
+  const cn = CN_SYNONYMS[name];
+  if (cn) hits += countMatches(text, cn);
+  return hits;
+}
+
+/**
+ * Years of experience a posting asks for.
+ *
+ * Both languages are needed: the English pattern never matched "7 年以上供应链
+ * 计划经验", so a Chinese posting reported 0 required years and the years check
+ * silently disappeared. The requirement word must sit near the number — "founded
+ * 20 years ago" is not a requirement — and the largest stated number wins,
+ * because "7+ years, including 3 in FMCG" asks for seven.
+ */
+function yearsIn(text) {
+  const raw = String(text || '');
+  const found = [];
+  // English: number (+ optional range) followed by "years" and, within the same
+  // clause, the word "experience".
+  for (const m of raw.matchAll(/(\d{1,2})\s*\+?\s*(?:to|-|–)?\s*(\d{1,2})?\s*years?[^.;\n]{0,40}?experience/gi)) {
+    found.push(Math.max(+m[1], +(m[2] || 0)));
+  }
+  // Chinese: "7 年(以上)…经验/经历".
+  for (const m of raw.matchAll(/(\d{1,2})\s*年(?:以上|及以上)?[^。；;，,\n]{0,12}?(?:经验|经历)/g)) {
+    found.push(+m[1]);
+  }
+  const valid = found.filter(n => n > 0 && n < 40);
+  return valid.length ? Math.max(...valid) : 0;
+}
+
 /** Extract requirements from the posting. */
 function analyzePosting(posting, role, company) {
-  const text = `${posting || ''}\n${role || ''}`;
-  const words = tokens(text);
+  // Drop the header block ("岗位：…", "Company: …", "Location: …") before
+  // counting words. Otherwise the employer's own name becomes a "missing
+  // skill" and the candidate is told they lack "meridian consumer goods".
+  const body = String(posting || '').replace(
+    /^[^\n]*?(?:岗位|职位|公司|地点|薪资|Job Title|Company|Location|Salary)\s*[：:][^\n]*$/gim, ' ');
+  const text = `${body}\n${role || ''}`;
+  // Keywords are meant to be things the candidate could be missing as SKILLS.
+  // Counting every frequent word turns filler into a gap ("end", "advantage"),
+  // so only lines that actually state a requirement contribute keywords.
+  const REQ_MARK = /(experience|proven|skilled|proficien|knowledge|familiar|ability|required|require|must|strong|advantage|expertise|hands-on|认证|要求|经验|熟悉|熟练|掌握|优先|具备|负责)/i;
+  const reqLines = body.split(/\r?\n/).filter(l => REQ_MARK.test(l));
+  const keywordSource = reqLines.length >= 3 ? reqLines.join('\n') : body;
+  const words = tokens(`${keywordSource}\n${role || ''}`);
   const freq = new Map();
   words.forEach(w => freq.set(w, (freq.get(w) || 0) + 1));
   const keywords = [...freq.entries()]
@@ -106,15 +174,14 @@ function analyzePosting(posting, role, company) {
     .map(([term, count]) => ({ term, count }));
 
   const postingSkills = [];
-  SKILL_SYNONYMS.forEach(([name, re]) => {
-    const hits = countMatches(text, re);
+  SKILL_SYNONYMS.forEach(([name]) => {
+    const hits = familyHits(text, name);
     if (hits > 0) postingSkills.push({ name, hits });
   });
 
-  // Experience years, e.g. "5+ years", "3 to 5 years". Negative lookahead
-  // skips age phrases like "25-40 years old" / "30 years of age".
-  const yearsMatch = String(posting || '').match(/(\d{1,2})\s*\+?\s*(?:to|-|–)?\s*(\d{1,2})?\s*years?(?![a-z]*\s*(?:old|of\s*age))/i);
-  const yearsRequired = yearsMatch ? parseInt(yearsMatch[1], 10) : 0;
+  // Experience years, e.g. "5+ years", "3 to 5 years", "7 年以上…经验".
+  // Negative lookahead skips age phrases like "25-40 years old".
+  const yearsRequired = yearsIn(posting);
 
   let seniority = '';
   const roleText = norm(role);
@@ -132,8 +199,7 @@ function scoreText(text, analysis) {
   if (!n) return 0;
   let score = 0;
   analysis.postingSkills.forEach(s => {
-    const entry = SKILL_SYNONYMS.find(x => x[0] === s.name);
-    if (entry && countMatches(n, entry[1]) > 0) score += 8;
+    if (familyHits(n, s.name) > 0) score += 8;
   });
   analysis.keywords.slice(0, 40).forEach(k => {
     if (n.includes(k.term)) score += Math.min(k.count, 3);
@@ -256,8 +322,7 @@ function tailorResume(profile, company, role, posting) {
     ...(profile.behavioral?.strengths || []),
   ].map(norm).join(' ');
   analysis.postingSkills.forEach(ps => {
-    const entry = SKILL_SYNONYMS.find(x => x[0] === ps.name);
-    if (entry && countMatches(profileEvidence, entry[1]) === 0) report.missing.push(ps.name);
+    if (familyHits(profileEvidence, ps.name) === 0) report.missing.push(ps.name);
   });
 
   // --- Experience: score and reorder, promote matching bullets ---
@@ -319,4 +384,4 @@ function tailorResume(profile, company, role, posting) {
   return { tailoredProfile: tailored, report };
 }
 
-module.exports = { analyzePosting, tailorResume, scoreText, SKILL_SYNONYMS };
+module.exports = { analyzePosting, tailorResume, scoreText, yearsIn, familyHits, SKILL_SYNONYMS, CN_SYNONYMS };

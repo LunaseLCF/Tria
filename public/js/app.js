@@ -1078,15 +1078,15 @@ function evaluateFromSearch(title, company, description) {
 // ============ Evaluate Fit ============
 async function renderEvaluate() {
   document.getElementById('page-content').innerHTML = `
-    <h1 class="page-title">Evaluate Job Fit</h1>
-    <p class="page-subtitle">Paste a job posting to evaluate it against your profile using the 5-dimension scoring framework</p>
+    <h1 class="page-title">${escapeHtml(tr('Evaluate Job Fit'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('Paste a job posting. Every requirement is checked against your profile, and each conclusion quotes the line of evidence it came from.'))}</p>
 
     <div class="card">
       <div class="form-group">
-        <label>Job Posting (URL or full text)</label>
-        <textarea class="form-textarea" id="eval-posting" rows="12" placeholder="Paste the full job posting text here, or a job posting URL..."></textarea>
+        <label>${escapeHtml(tr('Job posting'))}</label>
+        <textarea class="form-textarea" id="eval-posting" rows="12" placeholder="${escapeHtml(tr('Paste the full job posting text here...'))}"></textarea>
       </div>
-      <button class="btn btn-primary" onclick="runEvaluation()">Evaluate Fit</button>
+      <button class="btn btn-primary" onclick="runEvaluation()">${escapeHtml(tr('Evaluate Fit'))}</button>
     </div>
 
     <div id="eval-results"></div>
@@ -1100,15 +1100,54 @@ async function renderEvaluate() {
 }
 
 async function runEvaluation() {
-  const posting = document.getElementById('eval-posting').value.trim();
+  const posting = (document.getElementById('eval-posting')?.value || '').trim();
   if (!posting) return;
-
   const resultsDiv = document.getElementById('eval-results');
-  resultsDiv.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:20px"><div class="loader"></div> Evaluating fit...</div>';
+  if (!resultsDiv) return;
+  resultsDiv.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:20px"><div class="loader"></div> ${escapeHtml(tr('Evaluating fit...'))}</div>`;
 
-  const result = await API.post('evaluate', { posting, language: currentUILanguage() });
+  const lang = currentUILanguage();
+  // The requirement check is deterministic and returns in milliseconds; the
+  // 5-dimension scorecard waits on an LLM review and can take half a minute.
+  // Start both, show the verdict as soon as it lands, and append the rest.
+  const fitPromise = API.post(`job-fit?ai=0&lang=${encodeURIComponent(lang)}`, { posting, language: lang }).catch(() => null);
+  const legacyPromise = API.post('evaluate', { posting, language: lang }).catch(() => null);
 
-  const scoreClass = result.overall >= 75 ? 'strong' : result.overall >= 60 ? 'good' : result.overall >= 45 ? 'moderate' : result.overall >= 30 ? 'weak' : 'poor';
+  const fit = await fitPromise;
+  let html = '';
+  if (fit && fit.ok && !fit.needsJob) {
+    html += jobFitResultsHtml(fit, { suppressAiNote: true });
+  } else {
+    html += `<div class="alert alert-warning">${escapeHtml(tr('The requirement-by-requirement check failed, so only the scorecard below is available.'))}</div>`;
+  }
+  html += `<div id="eval-breakdown"><div style="display:flex;align-items:center;gap:8px;padding:16px"><div class="loader"></div> ${escapeHtml(tr('Loading the detailed scoring breakdown...'))}</div></div>`;
+  html += `<div style="margin-top:16px"><button class="btn btn-primary" onclick="proceedToApply()">${escapeHtml(tr('Proceed to Apply Workflow'))}</button></div>`;
+  resultsDiv.innerHTML = html;
+
+  const legacy = await legacyPromise;
+  const slot = document.getElementById('eval-breakdown');
+  if (!slot) return;
+  if (!legacy) {
+    slot.innerHTML = '';
+    return;
+  }
+  slot.innerHTML = `${aiInsightHtml(legacy)}
+    <details class="card" style="margin-top:16px">
+      <summary style="cursor:pointer;font-size:14px;font-weight:600">${escapeHtml(tr('Additional dimensions'))}</summary>
+      <p style="font-size:12px;color:var(--muted);margin:8px 0 12px">${escapeHtml(tr('Scored separately from the requirement check above — these are not part of the match score.'))}</p>
+      ${evaluateBreakdownHtml(legacy)}
+    </details>`;
+}
+
+// The 5-dimension scorecard is the older framework. It still answers things the
+// requirement-by-requirement check does not (behavioural fit, career alignment,
+// location gate), so it is kept — but rendered underneath the verdict and
+// collapsed, instead of competing with it for the same screen.
+function evaluateBreakdownHtml(result) {
+  // No overall score here on purpose. The requirement check above already
+  // produced one, and this older model ignores hard gaps entirely — showing
+  // "65/100, hard gap" and "86/100, Strong Fit" on the same page is worse than
+  // showing one number. Only the per-dimension detail is kept.
 
   // Helper to render reason bullets with color coding
   const reasonList = (reasons) => (reasons && reasons.length)
@@ -1135,23 +1174,10 @@ async function runEvaluation() {
     </div>
   `;
 
-  resultsDiv.innerHTML = `
+  return `
     <div class="card">
-      <div style="display:flex;align-items:center;gap:20px;margin-bottom:12px">
-        <div class="score-circle ${scoreClass}" style="width:72px;height:72px;font-size:22px">${result.overall}</div>
-        <div>
-          <div style="font-size:20px;font-weight:700">${result.verdict}</div>
-          <div style="color:var(--muted);font-size:14px">Overall Fit Score: ${result.overall}/100</div>
-        </div>
-      </div>
-
-      <div class="alert alert-info" style="font-size:13px;margin-bottom:16px"><strong>Summary:</strong> ${escapeHtml(result.summary || '')}</div>
-      ${aiInsightHtml(result)}
-
       ${result.eligibilityGate.verdict !== 'PASS' ? `<div class="alert alert-warning"><strong>Eligibility ${result.eligibilityGate.verdict}:</strong> ${escapeHtml(result.eligibilityGate.note)}${reasonList(result.eligibilityGate.reasons)}</div>` : ''}
       ${result.languageGate.verdict === 'FAIL' ? `<div class="alert alert-danger"><strong>Language Gate FAILED:</strong> ${escapeHtml(result.languageGate.note)}${reasonList(result.languageGate.reasons)}</div>` : ''}
-
-      <h3 style="font-size:15px;margin:18px 0 10px">Detailed Scoring Breakdown</h3>
       ${dimCard('Technical Skills', result.evaluation.technicalSkills.score, '30% weight', result.evaluation.technicalSkills)}
       ${dimCard('Experience Match', result.evaluation.experienceMatch.score, '25% weight', result.evaluation.experienceMatch)}
 
@@ -1167,24 +1193,6 @@ async function runEvaluation() {
       ${dimCard('Behavioral Fit', result.evaluation.behavioralFit.score, '15% weight', result.evaluation.behavioralFit)}
       ${dimCard('Career Alignment', result.evaluation.careerAlignment.score, '30% weight', result.evaluation.careerAlignment)}
 
-      <div class="grid grid-2" style="margin-top:16px">
-        <div style="border:1px solid rgba(111,240,192,.3);border-radius:8px;padding:14px;background:var(--success-soft)">
-          <h3 style="font-size:14px;margin-bottom:8px;color:var(--success)">✓ Why it fits</h3>
-          <ul style="font-size:13px;padding-left:18px;margin:0">
-            ${result.strengths.map(s => `<li style="margin-bottom:4px">${escapeHtml(s)}</li>`).join('')}
-          </ul>
-        </div>
-        <div style="border:1px solid rgba(255,128,152,.3);border-radius:8px;padding:14px;background:var(--danger-soft)">
-          <h3 style="font-size:14px;margin-bottom:8px;color:var(--danger)">✗ Concerns / gaps</h3>
-          <ul style="font-size:13px;padding-left:18px;margin:0">
-            ${result.gaps.length > 0 ? result.gaps.map(g => `<li style="margin-bottom:4px">${escapeHtml(g)}</li>`).join('') : '<li style="color:var(--success)">No significant gaps detected</li>'}
-          </ul>
-        </div>
-      </div>
-
-      <div style="margin-top:16px">
-        <button class="btn btn-primary" onclick="proceedToApply()">Proceed to Apply Workflow</button>
-      </div>
     </div>
   `;
 }
@@ -1202,8 +1210,8 @@ async function renderCVDoctor() {
   const withPosting = _cvDoctorTracker.map((t, i) => ({ t, i })).filter(x => x.t.job_posting || x.t.posting);
 
   document.getElementById('page-content').innerHTML = `
-    <h1 class="page-title">${escapeHtml(tr('Job Fit Analysis'))}</h1>
-    <p class="page-subtitle">${escapeHtml(tr('See exactly where this job fits you — and where it does not — with the evidence behind each point.'))}</p>
+    <h1 class="page-title">${escapeHtml(tr('CV Doctor'))}</h1>
+    <p class="page-subtitle">${escapeHtml(tr('Score your CV against this posting — JD match, evidence quality and parse safety — and see the exact bullets to fix.'))}</p>
 
     <div class="card" style="margin-bottom:16px">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('1. Choose a target job'))}</div></div>
@@ -1303,10 +1311,33 @@ async function runCVDoctor() {
   results.innerHTML = cvDoctorResultsHtml(data);
 }
 
+// Evidence sources are built on the server as "Experience 1: Role @ Company",
+// "Skills → software", "Languages". Translate the structural words so a Chinese
+// or Thai page does not show English scaffolding around the quote.
+function localizeEvidenceSource(src) {
+  const raw = String(src || '');
+  return raw
+    .replace(/^Experience (\d+):/, (m, n) => `${tr('Experience')} ${n}:`)
+    .replace(/^Education (\d+):/, (m, n) => `${tr('Education')} ${n}:`)
+    .replace(/^Skills → (\w+)$/, (m, cat) => `${tr('Skills')} → ${tr(cat)}`)
+    .replace(/^(Languages|Summary|Target roles|Personal Info|Education|Skills|Experience)$/, (m) => tr(m));
+}
+
+// Requirement labels are built on the server ("7+ years of experience",
+// "Age 25–35"). Translate the fixed part and keep the number.
+function localizeRequirement(req) {
+  const raw = String(req || '');
+  let m = raw.match(/^(\d+)\+ years of experience$/);
+  if (m) return tr('{n}+ years of experience').replace('{n}', m[1]);
+  m = raw.match(/^Age (.+)$/);
+  if (m) return `${tr('Age')} ${m[1]}`;
+  return tr(raw);
+}
+
 function jobFitEvidenceHtml(ev) {
   if (!ev) return '';
   return `<div style="font-size:12px;color:var(--muted);margin-top:3px">
-    ${escapeHtml(tr('Source:'))} ${escapeHtml(ev.source)} · ${escapeHtml(tr('Your evidence:'))} <span style="color:var(--text)">“${escapeHtml(ev.quote)}”</span>
+    ${escapeHtml(tr('Source:'))} ${escapeHtml(localizeEvidenceSource(ev.source))} · ${escapeHtml(tr('Your evidence:'))} <span style="color:var(--text)">“${escapeHtml(ev.quote)}”</span>
   </div>`;
 }
 
@@ -1340,24 +1371,44 @@ function postingWarningsHtml(warnings) {
   </div>`;
 }
 
-function jobFitResultsHtml(data) {
+function jobFitResultsHtml(data, opts) {
+  const options = opts || {};
   if (data.needsJob || !data.hasPosting) {
     return `<div class="alert alert-info">${escapeHtml(tr('Select or paste a job posting first — we cannot judge fit without a specific job.'))}</div>`;
   }
   const matches = data.matches || [];
   const gaps = data.gaps || [];
   const unknowns = data.unknowns || [];
+  const unchecked = data.unchecked || [];
   const hardGaps = gaps.filter(g => g.severity === 'hard');
   const softGaps = gaps.filter(g => g.severity === 'soft');
   const tone = (data.verdict && data.verdict.tone) || 'mixed';
+  // How much of the posting was actually checked. Shown next to the score so a
+  // high number on a thin reading cannot be mistaken for a strong match.
+  const coverage = data.coverage || null;
+  let coverageLine = '';
+  if (coverage && coverage.total) {
+    // One sentence per language rather than word-by-word concatenation: the
+    // piecewise version produced "已核对 11/12 项要求 · 项无法核对 1".
+    coverageLine = tr('Checked {judged} of {total} stated requirements')
+      .replace('{judged}', String(coverage.judged))
+      .replace('{total}', String(coverage.total));
+    if (unchecked.length) {
+      coverageLine += ' · ' + tr('{n} cannot be verified').replace('{n}', String(unchecked.length));
+    }
+  }
+  const coverageHtml = coverageLine
+    ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">${escapeHtml(coverageLine)}</div>`
+    : '';
   const verdictHtml = `
     ${postingWarningsHtml(data.postingWarnings)}
     <div class="card" style="border-color:var(--accent);margin-bottom:16px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div style="font-size:16px;font-weight:600">${escapeHtml(tr('Verdict'))}</div>
-        <div><span class="stat-num" style="font-size:30px">${data.score === null ? '—' : data.score}</span><span style="font-size:14px;color:var(--muted)">/100</span></div>
+        <div><span class="stat-num" style="font-size:30px">${data.score === null || data.score === undefined ? '—' : data.score}</span><span style="font-size:14px;color:var(--muted)">/100</span></div>
       </div>
       <p style="font-size:14px;margin:8px 0 0">${escapeHtml(tr(jobFitVerdictText(tone)))}</p>
+      ${coverageHtml}
       ${data.postingLabel ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">${escapeHtml(tr('Target:'))} ${escapeHtml(data.postingLabel)}</div>` : ''}
     </div>`;
 
@@ -1369,8 +1420,8 @@ function jobFitResultsHtml(data) {
 
   const matchItem = (m, label, icon) => `
     <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
-      <div style="font-size:14px;font-weight:600">${icon || '✓'} ${escapeHtml(m.requirement)} <span class="badge badge-active" style="margin-left:6px">${escapeHtml(tr(label))}</span></div>
-      <div style="font-size:12px;color:var(--muted)">${escapeHtml(m.reason)}</div>
+      <div style="font-size:14px;font-weight:600">${icon || '✓'} ${escapeHtml(localizeRequirement(m.requirement))} <span class="badge badge-active" style="margin-left:6px">${escapeHtml(tr(label))}</span></div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(tr(m.reason))}</div>
       ${jobFitEvidenceHtml(m)}
     </div>`;
 
@@ -1399,10 +1450,10 @@ function jobFitResultsHtml(data) {
 
   const gapItem = g => `
     <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
-      <div style="font-size:14px;font-weight:600">✗ ${escapeHtml(g.requirement)}
+      <div style="font-size:14px;font-weight:600">✗ ${escapeHtml(localizeRequirement(g.requirement))}
         <span class="badge ${g.severity === 'hard' ? 'badge-rejected' : 'badge-interview'}" style="margin-left:6px">${escapeHtml(tr(g.severity === 'hard' ? 'Hard gap' : 'Weak evidence'))}</span></div>
-      <div style="font-size:12px;color:var(--muted)">${escapeHtml(g.reason)}</div>
-      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('What to do:'))}</strong> ${escapeHtml(g.fix || '')}</div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(tr(g.reason))}</div>
+      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('What to do:'))}</strong> ${escapeHtml(tr(g.fix || ''))}</div>
     </div>`;
 
   const gapsHtml = `
@@ -1417,16 +1468,25 @@ function jobFitResultsHtml(data) {
   // for, so no fit judgement is possible. Shown prominently with the reason.
   const unknownItem = u => `
     <div style="padding:10px 0;border-bottom:1px solid var(--stroke)">
-      <div style="font-size:14px;font-weight:600">? ${escapeHtml(u.requirement)}
+      <div style="font-size:14px;font-weight:600">? ${escapeHtml(localizeRequirement(u.requirement))}
         <span class="badge badge-drafted" style="margin-left:6px">${escapeHtml(tr('Cannot judge'))}</span></div>
-      <div style="font-size:12px;color:var(--muted)">${escapeHtml(u.reason)}</div>
-      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('How to make it judgeable:'))}</strong> ${escapeHtml(u.fix || '')}</div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(tr(u.reason))}</div>
+      <div style="font-size:12px;margin-top:3px"><strong>${escapeHtml(tr('How to make it judgeable:'))}</strong> ${escapeHtml(tr(u.fix || ''))}</div>
     </div>`;
   const unknownsHtml = unknowns.length ? `
     <div class="card" style="margin-bottom:16px;border-color:var(--warning)">
       <div class="card-header"><div class="card-title">${escapeHtml(tr('⚠️ Cannot judge — missing information'))}</div></div>
       <p style="font-size:12px;color:var(--muted);margin:0 0 8px">${escapeHtml(tr('These job requirements could not be checked because your profile has no data for them. They are not counted as a match or a gap.'))}</p>
       ${unknowns.map(unknownItem).join('')}
+    </div>` : '';
+
+  // Stated asks that no rule can compare against the profile. Reporting them is
+  // the honest alternative to silently judging a fraction of the posting.
+  const uncheckedHtml = unchecked.length ? `
+    <div class="card" style="margin-bottom:16px;border-color:var(--neutral)">
+      <div class="card-header"><div class="card-title">${escapeHtml(tr('Requirements this check cannot verify'))}</div></div>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 8px">${escapeHtml(tr('These are stated in the posting, but the system has no field to compare them against. They are not counted as a match or a gap — confirm them yourself.'))}</p>
+      ${unchecked.map(u => `<div style="padding:8px 0;border-bottom:1px solid var(--stroke);font-size:13px">• ${escapeHtml(u.requirement)}</div>`).join('')}
     </div>` : '';
 
   // A direct recommendation derived from the hard gaps and unknowns.
@@ -1447,21 +1507,15 @@ function jobFitResultsHtml(data) {
   // own — show a short neutral note instead of a raw technical error.
   const aiHtml = (data.aiInsight)
     ? aiInsightHtml(data)
-    : `<div style="font-size:12px;color:var(--muted);padding:2px 0 12px">${escapeHtml(tr('AI review is temporarily unavailable — the analysis above is based on your profile and the job posting.'))}</div>`;
+    : (options.suppressAiNote
+      ? ''
+      : `<div style="font-size:12px;color:var(--muted);padding:2px 0 12px">${escapeHtml(tr('AI review is temporarily unavailable — the analysis above is based on your profile and the job posting.'))}</div>`);
 
-  // Secondary: keyword coverage, kept compact and clearly labelled.
-  const secondaryHtml = `
-    <div class="card" style="border-color:var(--neutral)">
-      <div class="card-title" style="font-size:13px">${escapeHtml(tr('Supporting detail: keyword coverage'))}</div>
-      <p style="font-size:12px;color:var(--muted);margin:4px 0 6px">
-        ${escapeHtml(tr('Matched:'))} ${(data.matchedKeywords || []).slice(0, 10).map(k => escapeHtml(k)).join(', ') || '—'}
-      </p>
-      <p style="font-size:12px;color:var(--muted);margin:0">
-        ${escapeHtml(tr('Not found in your profile:'))} ${(data.missingKeywords || []).slice(0, 10).map(k => escapeHtml(k)).join(', ') || '—'}
-      </p>
-    </div>`;
-
-  return verdictHtml + adviceHtml + hardFitsHtml + interviewFitsHtml + bonusFitsHtml + gapsHtml + unknownsHtml + aiHtml + secondaryHtml;
+  // The old "keyword coverage" card was a bag of single tokens ("end",
+  // "experienced", "multi") that read as noise next to the requirement rows.
+  // The requirement check now answers the same question properly, so the card
+  // is gone rather than kept as filler.
+  return verdictHtml + adviceHtml + hardFitsHtml + interviewFitsHtml + bonusFitsHtml + gapsHtml + unknownsHtml + uncheckedHtml + aiHtml;
 }
 
 // ============ CV Doctor: three-card scorecard renderer =====================
@@ -1505,8 +1559,8 @@ function cvDoctorResultsHtml(data) {
     const langLabel = issue.language === 'cn' ? '[CN]' : issue.language === 'th' ? '[TH]' : '[EN]';
     return `<li style="font-size:12px;padding:2px 0;border-bottom:1px solid var(--stroke)">
       <strong>${langLabel} ${escapeHtml(issue.text?.slice(0, 60) || '')}${issue.text?.length > 60 ? '…' : ''}</strong>
-      ${issue.verb ? ` — weak verb: <code>${escapeHtml(issue.verb)}</code>` : ''}
-      ${issue.type === 'no-outcome' ? ' — no outcome/metric' : ''}
+      ${issue.verb ? ` — ${tr('weak verb:')} <code>${escapeHtml(issue.verb)}</code>` : ''}
+      ${issue.type === 'no-outcome' ? ` — ${tr('no outcome/metric')}` : ''}
     </li>`;
   };
 

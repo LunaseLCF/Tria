@@ -13,7 +13,7 @@
 
 <meta name="theme-color" content="#f3f1ec">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<script src="/js/i18n.js?v=1796446453"></script>
+<script src="/js/i18n.js?v=1796808104"></script>
 <script>document.documentElement.lang = window.readStoredLang ? window.readStoredLang() : 'en';</script>
 <script src="/js/device.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -132,6 +132,10 @@ html { scroll-padding-top: 72px; }
   .nav__logo { font-size: 16px; gap: 6px; }
   .nav__logo .mark { display: none; }
 }
+/* Chinese headlines are one continuous run of characters, so the default
+   line breaker splits inside a word ("岗/位"). Break only at punctuation
+   instead, which keeps each clause on its own line. */
+html[lang="zh-CN"] #hero-h { word-break: keep-all; line-break: strict; }
 </style>
 </head>
 <body>

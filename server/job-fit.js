@@ -17,29 +17,16 @@
  * Pure module (no I/O, no LLM). The route in index.js supplies profile + JD.
  */
 
-const { SKILL_SYNONYMS } = (() => {
-  try { return require('./cv-tailoring'); } catch (e) { return { SKILL_SYNONYMS: [] }; }
+const tailoring = (() => {
+  try { return require('./cv-tailoring'); } catch (e) { return { SKILL_SYNONYMS: [], yearsIn: () => 0 }; }
 })();
+const { SKILL_SYNONYMS } = tailoring;
+const yearsIn = tailoring.yearsIn || (() => 0);
+const jobRequirements = require('./job-requirements');
 
-// Chinese synonyms appended per competency family, so Chinese resumes are not
-// silently reported as "no evidence" when the JD is in English.
-const CN_SYNONYMS = {
-  'International Trade & Export Operations': /进出口|国际贸易|报关|货运|物流单证|跨境|外贸|shipping|incoterms/gi,
-  'Supply Chain & Supplier Management': /供应链|物流|采购|供应商|供应商管理|分销|仓储|运输/gi,
-  'Commercial Sales & Business Development': /销售|业务拓展|商务|营收|新业务|客户开发|业绩/gi,
-  'Key Account & Customer Relationship Management': /大客户|客户关系|客户维护|客服|客户经理|crm|客户沟通/gi,
-  'Project Coordination & Delivery': /项目管理|项目协调|项目交付|统筹|项目策划|项目执行/gi,
-  'Marketing & Social Media': /市场|营销|社交媒体|微信|脸书|facebook|内容运营|品牌|市场调研|推广/gi,
-  'Cost Control & Contract Negotiation': /成本控制|预算|报价|谈判|合同|定价|盈利|采购成本/gi,
-  'Quality Assurance & Compliance': /质量|品控|质检|合规|标准|iso|检验|体系认证/gi,
-  'Cross-Cultural Communication': /跨文化|多语言|双语|中文|英文|泰语|马来语|翻译|口译/gi,
-  'Team Leadership': /团队负责人|带领团队|团队领导|领导|主管|管理团队|人员管理|带教|指导/gi,
-  'Data Analysis & Reporting': /数据分析|分析|报表|数据看板|excel|数据仓库|商业智能|power bi|报告/gi,
-  'IT & Process Improvement': /编程|软件|开发|系统|流程改进|自动化|erp|it支持|调试/gi,
-  'Inventory & Purchasing': /库存|仓储|采购|物料|订单履行|仓库|stock/gi,
-  'Customer Gifting & Engagement Programs': /礼品|客户活动|会员|客户参与|贵宾|客户拜访/gi,
-  'Exhibition & Event Coordination': /展会|展览|活动策划|年会|会议|展销/gi,
-};
+// Chinese synonyms live next to the English ones in cv-tailoring, so a Chinese
+// posting is recognised by the same taxonomy instead of being silently blank.
+const CN_SYNONYMS = tailoring.CN_SYNONYMS || {};
 
 /** Build a combined regex that matches any alias of a competency in either language. */
 function competencyRegex(name) {
@@ -72,10 +59,10 @@ const LANGUAGE_ALIASES = {
 
 // Display names in Chinese, so requirement labels are readable in the CN UI.
 const LANG_DISPLAY = {
-  chinese: '中文', english: '英语', thai: '泰语', malay: '马来语',
-  vietnamese: '越南语', khmer: '高棉语', burmese: '缅甸语',
-  spanish: '西班牙语', japanese: '日语', korean: '韩语',
-  french: '法语', german: '德语',
+  chinese: 'Chinese', english: 'English', thai: 'Thai', malay: 'Malay',
+  vietnamese: 'Vietnamese', khmer: 'Khmer', burmese: 'Burmese',
+  spanish: 'Spanish', japanese: 'Japanese', korean: 'Korean',
+  french: 'French', german: 'German',
 };
 
 // Degree aliases: a JD degree requirement vs profile.education[].degree/topics.
@@ -92,12 +79,21 @@ function ageRequirement(posting) {
   const raw = String(posting || '');
   const text = norm(raw);
   let m = raw.match(/(\d{2})\s*[-–—~至到]\s*(\d{2})\s*(?:岁|years?\s*old|yo\b)/i)
-       || raw.match(/(?:age|aged)\s*(\d{2})\s*[-–—~至到]\s*(\d{2})/i)
+       || raw.match(/(?:age|aged)\s*(\d{2})\s*(?:[-–—~至到]|to)\s*(\d{2})/i)
        || text.match(/(\d{2})\s*[-–—~至到]\s*(\d{2})\s*岁/);
   if (m) return { min: +m[1], max: +m[2] };
-  m = raw.match(/(?:不超过|不大于|最高|up\s*to|under|below|max(?:imum)?|no\s*more\s*than)\s*(\d{2})\s*(?:岁|years?\s*old|yo)?/i);
+  // A single bound only counts when an age unit is actually present. Without
+  // that requirement, "travel up to 30%" or "up to 40 hours" reads as an age
+  // limit and the candidate is told to enter an age the job never asked for.
+  m = raw.match(/(?:不超过|不大于|最高)\s*(\d{2})\s*(?:岁|周岁)/)
+   || raw.match(/(\d{2})\s*(?:岁|周岁)\s*(?:以下|以内)/)
+   || raw.match(/(?:up\s*to|under|below|max(?:imum)?|no\s*more\s*than|younger\s*than)\s*(\d{2})\s*(?:years?\s*old|yo\b)/i)
+   || raw.match(/(?:age|aged)\s*(?:up\s*to|under|below|max(?:imum)?|no\s*more\s*than)\s*(\d{2})/i);
   if (m) return { min: 0, max: +m[1] };
-  m = raw.match(/(?:至少|不少于|over|above|at\s*least)\s*(\d{2})\s*(?:岁|years?\s*old|yo)?/i);
+  m = raw.match(/(?:至少|不少于)\s*(\d{2})\s*(?:岁|周岁)/)
+   || raw.match(/(\d{2})\s*(?:岁|周岁)\s*(?:以上)/)
+   || raw.match(/(?:over|above|at\s*least|older\s*than)\s*(\d{2})\s*(?:years?\s*old|yo\b)/i)
+   || raw.match(/(?:age|aged)\s*(?:over|above|at\s*least|older\s*than)\s*(\d{2})/i);
   if (m) return { min: +m[1], max: 200 };
   return null;
 }
@@ -164,10 +160,9 @@ function regexMatches(re, unit) {
   return re.test(String(unit.text || ''));
 }
 
-/** Find the strongest evidence for a requirement; prefer bullets (proof) over a bare skill listing. */
-function findEvidence(term, units) {
-  const re = competencyRegex(term);
-  const hits = units.filter(u => regexMatches(re, u));
+/** Find the strongest evidence for any of several patterns; prefer bullets (proof) over a bare skill listing. */
+function findEvidenceByPatterns(patterns, units) {
+  const hits = units.filter(u => patterns.some(re => regexMatches(re, u)));
   if (!hits.length) return null;
   // A bullet with a number is the strongest proof; then any bullet; then language/education; then skill.
   const rank = u => (u.kind === 'bullet' && /\d/.test(u.text)) ? 5 : u.kind === 'bullet' ? 4 : u.kind === 'language' ? 3 : u.kind === 'education' ? 3 : u.kind === 'skill' ? 2 : 1;
@@ -181,6 +176,11 @@ function findEvidence(term, units) {
     provenByExperience: hasBulletProof,
     otherHits: hits.filter(h => h !== best).slice(0, 2).map(h => ({ source: h.source, quote: h.text })),
   };
+}
+
+/** Find the strongest evidence for a competency family by name. */
+function findEvidence(term, units) {
+  return findEvidenceByPatterns([competencyRegex(term)], units);
 }
 
 /** Detect language requirements in the JD and check them against profile.languages. */
@@ -257,8 +257,8 @@ function languageGaps(posting, profile) {
     // Only an actual multi-language list is "any one of these". A single
     // preferred language is just "X（优先）", not a made-up list.
     let display = label;
-    if (g.candidates.length > 1) display = `当地语言（${label}，任选其一）`;
-    else if (g.preferred) display = `${label}（优先）`;
+    if (g.candidates.length > 1) display = `Local language (any one of ${label})`;
+    else if (g.preferred) display = `${label} (preferred)`;
     out.push({
       language: g.candidates[0],
       candidates: g.candidates,
@@ -327,38 +327,67 @@ function analyze({ profile, posting, postingAnalysis }) {
   const hasSkillData = units.some(u => u.kind === 'skill');
   const hasExperienceData = units.some(u => u.kind === 'bullet');
 
-  // PASS 1 — JD only. Extract requirements and freeze their importance tiers
-  // before reading a single line of the candidate profile. `classifyCondition`
-  // looks only at the requirement text and the posting, never at the profile.
-  const requirements = skills.map(s => ({
-    name: s.name,
-    tier: classifyCondition(s.name, postingText),
-  }));
+  // PASS 1 — JD only. Two sources, both frozen before the profile is read:
+  //   1. competency families from the taxonomy, and
+  //   2. the specific things the posting names (SAP, APICS CSCP, forecast
+  //      accuracy). Source 2 is what stops a posting with eight stated asks
+  //      from being judged on two of them and scored 100/100.
+  const extracted = jobRequirements.extract(postingText);
+  const requirements = [
+    ...skills.map(s => ({
+      name: s.name,
+      tier: classifyCondition(s.name, postingText),
+      patterns: [competencyRegex(s.name)],
+      specific: false,
+    })),
+    ...extracted.items.map(it => ({
+      name: it.name,
+      tier: it.tier,
+      kind: it.kind,
+      patterns: it.patterns,
+      specific: true,
+    })),
+  ];
 
   // PASS 2 — profile only. Decide match / gap / unknown from the evidence index.
   // Tiers frozen in pass 1 are never recomputed or downgraded here: a missing
   // skill does not turn a must-have into a bonus, and a weak match does not
   // promote a preferred item into a hard requirement.
-  requirements.forEach(({ name, tier }) => {
-    const ev = findEvidence(name, units);
+  const citedEvidence = new Set();
+  requirements.forEach(({ name, tier, patterns, specific, kind }) => {
+    const ev = findEvidenceByPatterns(patterns, units);
+    const evidenceKey = ev ? `${ev.source}|${ev.quote}` : null;
+    // A specific item whose proof is the same bullet a family already cited
+    // would be a second row saying the same thing. Skip it rather than pad the
+    // list — the row count is what makes the verdict readable.
+    if (specific && evidenceKey && citedEvidence.has(evidenceKey)) return;
+    if (evidenceKey) citedEvidence.add(evidenceKey);
+
     if (ev && ev.provenByExperience) {
       matches.push({ type: 'strong', tier, requirement: name, source: ev.source, quote: ev.quote,
-        reason: '技能在简历里有真实经历佐证' });
+        reason: 'Backed by real experience in your profile' });
     } else if (ev) {
       matches.push({ type: 'listed', tier, requirement: name, source: ev.source, quote: ev.quote,
-        reason: '技能栏有列出，但缺少项目经历佐证' });
+        reason: 'Listed as a skill, but no experience bullet proves it' });
     } else if (!hasSkillData && !hasExperienceData) {
       unknowns.push({ requirement: name, tier,
-        reason: 'JD 要求此项，但你的档案里既没有技能记录也没有工作经历——无法判断你是否具备',
-        fix: '先在 Profile 里填写技能和至少一段工作经历，之后才能判断这一项' });
+        reason: 'The posting asks for this, but your profile has neither skills nor work experience — cannot tell',
+        fix: 'Add your skills and at least one role in Profile, then this can be judged' });
     } else if (tier === 'wishlist') {
       // Optional/superior skill: always put in a separate "bonus" list, not gaps.
       matches.push({ type: 'optional', tier, requirement: name, source: null, quote: null,
-        reason: '这是加分项，非硬性要求；有更好，没有也不影响匹配' });
+        reason: 'A bonus, not a requirement — good to have, no penalty without it' });
+    } else if (kind === 'cert') {
+      // A certification is a yes/no fact, not a matter of emphasis: either it is
+      // held or it is not. That makes it a hard gap, unlike a skill the profile
+      // may simply have failed to mention.
+      gaps.push({ severity: 'hard', tier, requirement: name,
+        reason: 'The posting requires this certification and your profile does not list it',
+        fix: 'If you hold it, add the certificate under Profile → Skills; if not, this is a hard gap' });
     } else {
       gaps.push({ severity: 'soft', tier, requirement: name,
-        reason: 'JD 要求此项，但你的档案里找不到相关技能或经历',
-        fix: '只有当你确实做过时，才把相关经历或技能补进档案；不要编造' });
+        reason: 'The posting asks for this, and your profile shows no related skill or experience',
+        fix: 'Add the experience or skill only if you genuinely have it — never invent it' });
     }
   });
 
@@ -374,65 +403,65 @@ function analyze({ profile, posting, postingAnalysis }) {
       const langUnit = matchedLang && units.find(u => u.kind === 'language' && LANGUAGE_ALIASES[matchedLang].some(a =>
         norm(u.raw || u.text).includes(a) || a.includes(norm(u.raw || u.text))));
       matches.push({ type: 'strong', tier, requirement: l.label,
-        source: langUnit ? langUnit.source : 'Languages', quote: langUnit ? langUnit.text : '语言能力已记录在档案',
-        reason: l.preferred ? 'JD 列为优先项，你已具备其中一种，符合' : 'JD 要求该语言，档案中已记录' });
+        source: langUnit ? langUnit.source : 'Languages', quote: langUnit ? langUnit.text : 'Language recorded in your profile',
+        reason: l.preferred ? 'Listed as preferred, and you already have one of them' : 'Required by the posting, and recorded in your profile' });
     } else if (l.preferred) {
       // "优先" is a bonus, NOT a requirement — never turn it into a hard gap.
       // Suppress entirely to avoid misleading the user; optional bonus info.
     } else if (!l.hasData) {
       unknowns.push({ requirement: l.label, tier,
-        reason: 'JD 要求该语言，但你的档案里没有任何语言能力记录——无法判断是否满足',
-        fix: '在 Profile → Languages 添加你的语言及熟练度；这是硬性条件，缺记录可能被直接筛掉' });
+        reason: 'The posting requires this language, but your profile records no languages at all — cannot tell',
+        fix: 'Add your languages and levels under Profile → Languages; this is a hard condition and a missing record can screen you out' });
     } else {
       gaps.push({ severity: 'hard', tier, requirement: l.label,
-        reason: 'JD 明确要求该语言，你记录的语言里不包含它——可能直接被筛掉',
-        fix: '如果你确实具备，请补进 Profile → Languages；如果不会，这类岗位大概率不适合' });
+        reason: 'The posting requires this language; the ones you list do not include it — this can filter you out',
+        fix: 'If you do have it, add it under Profile → Languages; if not, this job is probably not a match' });
     }
   });
   const degree = degreeGap(postingText, p);
   if (degree) {
-    if (degree.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${degree.degree}（学历要求）`, source: 'Education',
+    if (degree.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${degree.degree} degree`, source: 'Education',
       quote: (p.education || []).map(e => [e.degree, e.topics].filter(Boolean).join(' ')).join('; '),
-      reason: '学历符合 JD 要求' });
+      reason: 'Your education meets the stated requirement' });
     else if (!degree.hasData) {
-      unknowns.push({ requirement: `${degree.degree}（学历要求）`, tier: 'hard',
-        reason: 'JD 要求该学历，但你的档案里没有教育经历——无法判断是否满足',
-        fix: '在 Profile → Education 添加你的学历信息' });
+      unknowns.push({ requirement: `${degree.degree} degree`, tier: 'hard',
+        reason: 'The posting requires this degree, but your profile has no education entries — cannot tell',
+        fix: 'Add your education under Profile → Education' });
     } else {
-      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${degree.degree}（学历要求）`,
-        reason: 'JD 要求该学历，你记录的教育经历里没有对应学历',
-        fix: '若学历信息有误请更新档案；否则该岗位硬性条件不满足' });
+      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${degree.degree} degree`,
+        reason: 'The posting requires this degree; your recorded education does not include it',
+        fix: 'Update the profile if the degree is recorded wrongly; otherwise this hard condition is not met' });
     }
   }
   const years = yearsGap(postingText, p, analysis);
   if (years) {
-    if (years.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${years.required} 年经验`, source: 'Experience',
-      quote: `档案中可推断约 ${years.evidenced} 年相关经历`, reason: '经验年限达到 JD 要求' });
+    if (years.met) matches.push({ type: 'strong', tier: 'hard', requirement: `${years.required}+ years of experience`, source: 'Experience',
+      quote: `About ${years.evidenced} years of relevant experience can be inferred from your profile`, reason: 'Your years of experience meet the stated requirement' });
     else if (!years.hasData) {
-      unknowns.push({ requirement: `${years.required} 年经验`, tier: 'hard',
-        reason: `JD 要求至少 ${years.required} 年，但你的工作经历没有填写起止时间——无法计算年限`,
-        fix: '在 Profile → Experience 为每段经历填写开始/结束年份，之后才能判断' });
+      unknowns.push({ requirement: `${years.required}+ years of experience`, tier: 'hard',
+        reason: `The posting asks for at least ${years.required} years, but your roles have no start/end dates — cannot compute it`,
+        fix: 'Add start and end dates to each role under Profile → Experience, then this can be judged' });
     } else {
-      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${years.required} 年经验`,
-        reason: `JD 要求至少 ${years.required} 年，档案中可确认的只有约 ${years.evidenced} 年`,
-        fix: '若确有相关经历未记录，请补全经历起止时间；否则年限是硬性缺口' });
+      gaps.push({ severity: 'hard', tier: 'hard', requirement: `${years.required}+ years of experience`,
+        reason: `The posting asks for at least ${years.required} years; your profile supports about ${years.evidenced}`,
+        fix: 'If relevant experience is missing, fill in the dates; otherwise the years requirement is a hard gap' });
     }
   }
   const ageReq = ageRequirement(postingText);
   if (ageReq) {
     const age = candidateAge(p);
-    const label = `${ageReq.min ? ageReq.min + '–' : '≤'}${ageReq.max || ''} 岁（年龄要求）`;
+    const label = `Age ${ageReq.min ? ageReq.min + '–' : '≤'}${ageReq.max || ''}`;
     if (age == null) {
       unknowns.push({ requirement: label,
-        reason: '这份工作有年龄要求，但你的档案里没有年龄信息——无法判断是否满足',
-        fix: '在 Profile → Personal Info 填写年龄；若该岗位有年龄上限，缺这项可能无法判断你是否合条件' });
+        reason: 'This job states an age range, but your profile has no age — cannot tell',
+        fix: 'Add your age under Profile → Personal Info; without it an age limit cannot be checked' });
     } else if (age >= ageReq.min && age <= ageReq.max) {
       matches.push({ type: 'strong', requirement: label, source: 'Personal Info',
-        quote: `档案中的年龄 ${age} 岁`, reason: '年龄在 JD 要求的范围内' });
+        quote: `Age ${age} recorded in your profile`, reason: 'Your age is inside the stated range' });
     } else {
       gaps.push({ severity: 'hard', requirement: label,
-        reason: `你的年龄 ${age} 岁，不在 JD 要求的 ${ageReq.min}–${ageReq.max} 岁范围内`,
-        fix: '若年龄填写有误请更正；此类硬性条件不满足时，投递前请斟酌' });
+        reason: `You are ${age}, outside the stated ${ageReq.min}–${ageReq.max} range`,
+        fix: 'Correct the age if it is wrong; if it is right, think carefully before applying' });
     }
   }
 
@@ -448,28 +477,87 @@ function analyze({ profile, posting, postingAnalysis }) {
     if (ev) matchedKeywords.push(term); else missingKeywords.push(term);
   });
 
-  // Score: strong matches weigh most; listed matches half; hard gaps hurt.
-  // Unknowns are NOT penalised — we lack data, so no conclusion can be drawn.
-  // Optional/wishlist matches don't add to the score but also don't reduce it.
+  // 4) Requirement lines that no rule can check — "willing to travel 30%",
+  //    "能接受区域内约 30% 的出差". They are not gaps and not profile gaps; they
+  //    are simply outside what this engine can verify. Reporting them is the
+  //    honest alternative to quietly judging two of eight stated asks.
+  const unchecked = [];
+  extracted.lines.forEach(line => {
+    if (line.itemNames.length) return;
+    // A line already accounted for by a requirement row must not appear twice —
+    // "Experience managing and developing a team" was both a weak-evidence gap
+    // and an "cannot check this" line.
+    if (requirements.some(r => r.patterns.some(re => regexMatches(re, { text: line.text })))) return;
+    if (languageGaps(line.text, p).length) return;
+    if (degreeGap(line.text, p)) return;
+    if (ageRequirement(line.text)) return;
+    if (yearsIn(line.text)) return;
+    if (unchecked.some(u => u.requirement === line.text)) return;
+    unchecked.push({
+      requirement: line.text,
+      tier: jobRequirements.tierOf(line.text),
+      reason: 'Stated in the posting, but the system has no field to compare it against — not guessed, not counted as a gap',
+    });
+  });
+
+  // Score = how much of what this job asks for you can actually evidence,
+  // weighted by how much each item matters.
+  //
+  // The previous formula divided by the number of *extracted* requirements, so
+  // a posting where we only recognised two asks scored 100/100 for matching
+  // both. Coverage is now the headline, and `coverage` below records how much
+  // of the posting we were able to check at all — so a thin reading can no
+  // longer masquerade as a strong verdict.
   const strongCount = matches.filter(m => m.type === 'strong').length;
   const listedCount = matches.filter(m => m.type === 'listed').length;
   const hardGaps = gaps.filter(g => g.severity === 'hard').length;
   const softGaps = gaps.filter(g => g.severity === 'soft').length;
-  const total = skills.length + requiredLangs.length + (degree ? 1 : 0) + (years ? 1 : 0) + (ageReq ? 1 : 0) || 1;
-  let score = Math.round(((strongCount + listedCount * 0.5) / total) * 100 - hardGaps * 15 - softGaps * 3);
-  score = Math.max(0, Math.min(100, score));
+
+  const weightOf = t => (t === 'wishlist' ? 0.4 : t === 'interview' ? 0 : 1);
+  const creditOf = m => (m.type === 'strong' ? 1 : m.type === 'listed' ? 0.6 : m.type === 'optional' ? 0.4 : 0);
+  let wTotal = 0;
+  let wCredit = 0;
+  const add = (tier, credit) => {
+    const w = weightOf(tier);
+    if (!w) return; // interview-only items are shown but never scored
+    wTotal += w;
+    wCredit += w * credit;
+  };
+  matches.forEach(m => add(m.tier, creditOf(m)));
+  gaps.forEach(g => add(g.tier, 0));
+  unknowns.forEach(u => add(u.tier, 0));
+
+  const score = wTotal ? Math.max(0, Math.min(100, Math.round((wCredit / wTotal) * 100))) : 0;
+  const judgedRows = matches.length + gaps.length + unknowns.length;
+  const allRows = judgedRows + unchecked.length;
+  const coverage = allRows ? judgedRows / allRows : 0;
+
+  // A stated hard requirement the profile does not meet caps the headline.
+  // Coverage alone would report "83/100" for someone missing a required
+  // certification, and a number like that reads as "apply now" no matter what
+  // the verdict sentence says.
+  let cappedScore = score;
+  if (hardGaps > 0) cappedScore = Math.min(cappedScore, Math.max(0, 85 - 20 * hardGaps));
+  // Two requirements both met is not a 100/100 profile — it is a posting we
+  // could barely read. Never let a thin sample look like a perfect match.
+  const thin = judgedRows > 0 && judgedRows < 3;
+  if (thin) cappedScore = Math.min(cappedScore, 90);
 
   let verdict;
-  if (unknowns.length > total / 2) {
+  if (!wTotal) {
+    verdict = { tone: 'unknown', text: '这份岗位描述里没有可核对的具体要求——换一份写得更具体的 JD，或者手动对照岗位要求看看。' };
+  } else if (unknowns.length > judgedRows / 2) {
     // Only when MORE THAN half the requirements cannot be judged is the whole
     // verdict unreliable. A single missing field (e.g. age) must not override
     // an otherwise strong match — it is reported separately below instead.
     verdict = { tone: 'unknown', text: `你的档案信息不足，有 ${unknowns.length} 项无法判断——请先补全档案，结论才可靠。` };
   } else if (hardGaps > 0) {
     verdict = { tone: 'caution', text: `有 ${hardGaps} 处硬性条件不满足，投之前需要先确认——这类缺口可能直接让你被筛掉。` };
-  } else if (score >= 70) {
+  } else if (coverage < 0.6) {
+    verdict = { tone: 'mixed', text: `岗位描述里有 ${unchecked.length} 项无法自动核对，能核对的只有 ${judgedRows} 项——结论只覆盖了一部分要求，请自行确认其余几条。` };
+  } else if (cappedScore >= 70) {
     verdict = { tone: 'good', text: '整体很匹配，值得投——你的核心经验与这份工作高度对口。' };
-  } else if (score >= 45) {
+  } else if (cappedScore >= 45) {
     verdict = { tone: 'mixed', text: '部分匹配，可以投——但你需要在申请前补强几处证据。' };
   } else {
     verdict = { tone: 'poor', text: '匹配度偏低——这份工作与你档案里的经历差距较大，建议谨慎。' };
@@ -477,12 +565,20 @@ function analyze({ profile, posting, postingAnalysis }) {
   if (unknowns.length && !verdict.text.includes('无法判断')) {
     verdict.text += ` 另有 ${unknowns.length} 项因档案资料不足无法判断，见下方说明。`;
   }
+  if (thin) {
+    verdict.text += ` 这份岗位描述里能自动核对的要求只有 ${judgedRows} 项，结论仅供参考。`;
+  }
 
   return {
-    score, verdict,
-    matches, gaps, unknowns,
+    // No requirement to score is not a zero score — it is "nothing to score".
+    // Returning null lets the UI show "—" instead of a misleading 0/100.
+    score: wTotal ? cappedScore : null, verdict,
+    matches, gaps, unknowns, unchecked,
+    // How much of the posting we could actually check. The UI shows this next
+    // to the score so a high number on a thin reading cannot mislead.
+    coverage: { judged: judgedRows, total: allRows, ratio: Math.round(coverage * 100) },
     matchedKeywords: matchedKeywords.slice(0, 12), missingKeywords: missingKeywords.slice(0, 12),
-    counts: { strong: strongCount, listed: listedCount, hard: hardGaps, soft: softGaps, unknown: unknowns.length, requirements: total },
+    counts: { strong: strongCount, listed: listedCount, hard: hardGaps, soft: softGaps, unknown: unknowns.length, unchecked: unchecked.length, requirements: allRows },
     hasPosting: !!postingText,
   };
 }

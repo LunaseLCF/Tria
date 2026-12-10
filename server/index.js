@@ -3448,9 +3448,10 @@ function evaluateExperience(profile, posting) {
     return acc;
   }, 0);
 
-  const postingText = (posting || '').toLowerCase();
-  const expMatch = postingText.match(/(\d+)\+?\s*(?:years|yrs)/);
-  const requiredYears = expMatch ? parseInt(expMatch[1]) : 0;
+  // Shared with the job-fit engine: the local regex here only understood
+  // "N years" and returned 0 for a Chinese posting, so the legacy scorecard
+  // claimed "9.3 years vs 0 required" on a role that asks for seven.
+  const requiredYears = cvTailoring.yearsIn(posting);
 
   let score = 50;
   if (requiredYears === 0) score = 70;
