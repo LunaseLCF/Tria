@@ -323,12 +323,13 @@ function updateProfileStatus(pct) {
 // ============ Job Search ============
 // Job Search is always scoped to the location in Candidate Profile.
 const JOB_LOCATION_COUNTRY = [
-  ['thailand', /thailand|bangkok|chiang mai|phuket/i],
-  ['malaysia', /malaysia|kuala lumpur|\bkl\b|penang/i],
-  ['vietnam', /viet ?nam|ho chi minh|hanoi|\bhn\b|danang/i],
-  ['china', /china|beijing|shanghai|shenzhen|guangzhou|hangzhou/i],
-  ['singapore', /singapore/i],
-  ['japan', /japan|tokyo/i],
+  ['southeast asia', /southeast asia|south east asia|东南亚/i],
+  ['thailand', /thailand|bangkok|chiang mai|phuket|泰国|曼谷|清迈|普吉/i],
+  ['malaysia', /malaysia|kuala lumpur|\bkl\b|penang|马来西亚|吉隆坡/i],
+  ['vietnam', /viet ?nam|ho chi minh|hanoi|\bhn\b|danang|越南|胡志明|河内/i],
+  ['china', /china|beijing|shanghai|shenzhen|guangzhou|hangzhou|中国|北京|上海/i],
+  ['singapore', /singapore|新加坡/i],
+  ['japan', /japan|tokyo|日本|东京/i],
   ['united kingdom', /uk|united kingdom|london|england/i],
   ['united states', /usa|united states|new york|san francisco/i],
 ];
@@ -723,18 +724,43 @@ async function generateIdealProfile() {
       save: false,
     });
     const p = r.profile || {};
-    const list = arr => (Array.isArray(arr) ? arr : []).map(x => `<span class="badge" style="margin:2px 4px 2px 0;display:inline-block">${escapeHtml(x)}</span>`).join('');
-    const salary = p.salary && p.salary.raw ? escapeHtml(p.salary.raw) : `${escapeHtml(tr('Not specified'))}`;
+    const srcs = p.sources || {};
+    // Render a set of extracted facts. Each may carry a `source` — the exact
+    // fragment of the user's own text it was pulled from — shown inline so a
+    // bare badge is never something the user has to guess at. When the LLM
+    // path (no sources) is used, fall back to the plain value arrays.
+    const factList = (items, fallbackValues) => {
+      const arr = Array.isArray(items) && items.length ? items
+        : (Array.isArray(fallbackValues) ? fallbackValues.map(v => ({ value: v })) : []);
+      return arr.length
+        ? arr.map(it => {
+            const val = escapeHtml(String(it.value ?? it));
+            const src = it.source
+              ? ` <span style="color:var(--muted);font-size:11px" title="${escapeHtml(it.source)}">← ${escapeHtml(it.source)}</span>`
+              : '';
+            return `<span style="display:inline-block;margin:2px 10px 2px 0"><span class="badge" style="display:inline-block">${val}</span>${src}</span>`;
+          }).join('')
+        : `<span style="color:var(--muted);font-size:12px">${escapeHtml(tr('Not specified'))}</span>`;
+    };
+    const sourceRef = it => (it && it.source
+      ? ` <span style="color:var(--muted);font-size:11px">← ${escapeHtml(it.source)}</span>` : '');
+    const yearsRef = srcs.years
+      ? `${escapeHtml(tr('{n} years of experience').replace('{n}', String(srcs.years.value)))}${sourceRef(srcs.years)}`
+      : escapeHtml(tr('Not specified'));
+    const salary = p.salary && p.salary.raw
+      ? `${escapeHtml(p.salary.raw)}${sourceRef(srcs.salary)}`
+      : `${escapeHtml(tr('Not specified'))}`;
     const unknownHtml = (p.unknowns || []).length
       ? `<div style="font-size:12px;color:var(--muted);margin-top:8px"><strong>${escapeHtml(tr('Still unclear:'))}</strong> ${escapeHtml((p.unknowns || []).join(' · '))}</div>`
       : '';
     out.innerHTML = `
       <div style="padding:12px;border:1px solid var(--border);border-radius:8px">
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${escapeHtml(tr('Source:'))} ${escapeHtml(r.source === 'llm' ? 'AI' : tr('rules'))}</div>
-        <div><strong>${escapeHtml(tr('Target roles:'))}</strong> ${list(p.roles)}</div>
-        <div style="margin-top:6px"><strong>${escapeHtml(tr('Skills:'))}</strong> ${list(p.skills)}</div>
-        <div style="margin-top:6px"><strong>${escapeHtml(tr('Level:'))}</strong> ${escapeHtml(p.level || tr('Not specified'))} &nbsp; <strong>${escapeHtml(tr('Location:'))}</strong> ${escapeHtml(p.location || tr('Not specified'))}</div>
-        <div style="margin-top:6px"><strong>${escapeHtml(tr('Expected salary:'))}</strong> ${salary}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:4px">${escapeHtml(tr('Source:'))} ${escapeHtml(r.source === 'llm' ? 'AI' : tr('rules'))} · ${escapeHtml(tr('Each fact quotes the part of your text it came from.'))}</div>
+        <div style="margin-bottom:6px"><strong>${escapeHtml(tr('Target roles:'))}</strong> ${factList(srcs.roles, p.roles)}</div>
+        <div style="margin-bottom:6px"><strong>${escapeHtml(tr('Skills:'))}</strong> ${factList(srcs.skills, p.skills)}</div>
+        <div style="margin-bottom:6px"><strong>${escapeHtml(tr('Location:'))}</strong> ${factList(srcs.location, (p.location || '').split(',').map(s => s.trim()).filter(Boolean))}</div>
+        <div style="margin-bottom:6px"><strong>${escapeHtml(tr('Experience:'))}</strong> ${yearsRef} &nbsp; <strong>${escapeHtml(tr('Level:'))}</strong> ${escapeHtml(p.level || tr('Not specified'))}</div>
+        <div style="margin-bottom:6px"><strong>${escapeHtml(tr('Expected salary:'))}</strong> ${salary}</div>
         ${unknownHtml}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button class="btn btn-primary" onclick="searchWithIdealProfile()">${escapeHtml(tr('Search jobs with this profile'))}</button>
@@ -753,14 +779,29 @@ async function searchWithIdealProfile() {
   const r = window._idealProfile;
   const out = document.getElementById('ideal-search-results');
   if (!r || !r.searchPayload || !out) return;
-  out.innerHTML = '<div style="padding:8px"><div class="loader" style="display:inline-block"></div> ' + escapeHtml(tr('Searching...')) + '</div>';
+  out.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:8px"><div class="loader"></div> ' + escapeHtml(tr('Searching...')) + '</div>';
   try {
     const res = await API.post('jobs/search', { ...r.searchPayload, language: currentUILanguage() });
     const jobs = Array.isArray(res.jobs) ? res.jobs : [];
-    out.innerHTML = jobs.length
-      ? `<div style="font-size:13px"><strong>${escapeHtml(tr('Found {n} jobs').replace('{n}', String(jobs.length)))}</strong>` +
-        jobs.slice(0, 10).map(j => `<div style="padding:6px 0;border-bottom:1px solid var(--border)">${escapeHtml(j.title || '')} · ${escapeHtml(j.company || '')} <span style="color:var(--muted)">${escapeHtml(j.location || '')}</span></div>`).join('') + '</div>'
-      : `<div class="alert alert-info">${escapeHtml(tr('No matching jobs found. Try broader keywords.'))}</div>`;
+    window._idealSearchJobs = jobs;
+    if (jobs.length) {
+      out.innerHTML = `
+        <div class="alert alert-success">${escapeHtml(tr('Found {n} jobs').replace('{n}', String(jobs.length)))} · ${escapeHtml(tr('Click a title to open it, or "Save & Evaluate" to score it against your profile.'))}</div>
+        <div class="table-container" style="margin-top:8px;max-height:420px;overflow:auto">
+          <table>
+            <tr><th>${escapeHtml(tr('Title'))}</th><th>${escapeHtml(tr('Company'))}</th><th>${escapeHtml(tr('Location'))}</th><th>${escapeHtml(tr('Source'))}</th><th>${escapeHtml(tr('Action'))}</th></tr>
+            ${jobs.map((j, idx) => `<tr>
+              <td>${j.url ? `<a href="${escapeHtml(j.url)}" target="_blank" rel="noopener">${escapeHtml(j.title || '')}</a>` : escapeHtml(j.title || '')}</td>
+              <td>${escapeHtml(j.company || '-')}</td>
+              <td>${escapeHtml(j.location || '-')}</td>
+              <td>${escapeHtml(j.source || '-')}</td>
+              <td><button class="btn btn-primary btn-sm" onclick="saveLiveJob(${idx}, 'ideal')">${escapeHtml(tr('Save & Evaluate'))}</button></td>
+            </tr>`).join('')}
+          </table>
+        </div>`;
+    } else {
+      out.innerHTML = `<div class="alert alert-info">${escapeHtml(tr('No matching jobs found. Try broader keywords.'))}</div>`;
+    }
   } catch (e) {
     out.innerHTML = `<div class="alert alert-danger">${escapeHtml(tr('Search failed:'))} ${escapeHtml(e?.data?.error || e.message)}</div>`;
   }
@@ -1019,6 +1060,7 @@ async function fetchJobsFromUrl() {
 async function saveLiveJob(index, source) {
   const jobs = source === 'url' ? (window._urlSearchJobs || [])
     : source === 'paste' ? (window._pasteSearchJobs || [])
+    : source === 'ideal' ? (window._idealSearchJobs || [])
     : (window._liveSearchJobs || []);
   const j = jobs[index];
   if (!j) return;

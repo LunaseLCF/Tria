@@ -11,13 +11,50 @@
  *    when no model is configured, so the endpoint always works.
  */
 
-const ROLE_WORDS = /\b(engineer|developer|manager|analyst|scientist|designer|architect|consultant|specialist|director|lead|executive|associate|coordinator|administrator|technician|senior|junior|staff|principal|intern|officer|representative|supervisor|accountant|controller|marketer|recruiter|sales|support|operations|product|data|software|web|cloud|security|network|system|business|marketing|finance|hr|teacher|nurse)\b|经理|工程师|开发|分析师|设计师|总监|主管|专员|助理|顾问|专家|架构师|运营|销售|市场|产品|技术|客服|会计|人事|招聘|实习|教师|护士/i;
+const ROLE_WORDS = /\b(engineer|developer|manager|analyst|scientist|designer|architect|consultant|specialist|director|lead|executive|associate|coordinator|administrator|technician|senior|junior|staff|principal|intern|officer|representative|supervisor|accountant|controller|marketer|recruiter|sales|support|operations|product|data|software|web|cloud|security|network|system|business|marketing|finance|hr|teacher|nurse)\b|经理|工程师|开发|分析师|设计师|总监|主管|专员|助理|顾问|专家|架构师|运营|销售|市场|产品|技术|客服|会计|人事|招聘|实习|教师|护士|负责人|主管/i;
+
+// "N years of experience" in both scripts. Used to (a) map seniority and
+// (b) surface the number as its own traceable fact, with its source phrase.
+function extractYears(source) {
+  const raw = String(source || '');
+  let m = raw.match(/(\d{1,2})\s*\+?\s*(?:to|-|–)?\s*(\d{1,2})?\s*(?:years?|年)(?:\s*(?:of|相关|的相关)?)?\s*(?:experience|经验|经历)/i)
+       || raw.match(/(\d{1,2})\s*年(?:以上|及以上)?[^。；;，,\n]{0,12}?(?:经验|经历)/);
+  if (!m) return null;
+  const n = Math.min(40, Math.max(0, Number(m[1] || 0)));
+  const to = Number(m[2] || 0);
+  const value = to && to > n ? `${n}-${to}` : String(n || '');
+  if (!value) return null;
+  return { years: value, source: m[0].trim() };
+}
+
+function levelFromYears(n) {
+  const num = Number(String(n || '').split('-')[0]);
+  if (Number.isNaN(num)) return '';
+  if (num >= 10) return 'leadership';
+  if (num >= 5) return 'senior';
+  if (num >= 2) return 'mid';
+  return 'junior';
+}
 
 const SKILL_HINTS = [
   'javascript', 'typescript', 'node.js', 'nodejs', 'react', 'vue', 'angular', 'python', 'java', 'golang', 'go', 'rust', 'c++', 'php', 'ruby', 'sql', 'nosql', 'mongodb', 'postgresql', 'mysql', 'redis',
   'aws', 'azure', 'gcp', 'docker', 'kubernetes', 'k8s', 'ci/cd', 'git', 'linux', 'figma', 'sketch', 'excel', 'sap', 'salesforce', 'quickbooks',
   'seo', 'sem', 'ga4', 'google analytics', 'ads', 'content', 'copywriting', 'negotiation', 'leadership', 'communication', 'project management', 'agile', 'scrum',
-  '机器学习', '数据分析', '项目管理', '沟通能力', '团队管理', '跨文化', '翻译', '外贸', '供应链', '会计', '审计', '招聘'
+  // Industry / trade: these read as keywords the user actually typed.
+  '进出口', '贸易', '外贸', '批发', '分销', '清关', '报关', 'trading', 'import', 'export', 'wholesale', 'distribution', 'customs',
+  '水果', '生鲜', '农产品', 'fruit', 'produce', 'agriculture',
+  '供应链', '采购', '物流', '仓储', 'sourcing', 'procurement', 'logistics', 'supply chain',
+  '机器学习', '数据分析', '项目管理', '沟通能力', '团队管理', '跨文化', '翻译', '会计', '审计', '招聘'
+];
+
+// Regions and countries. The old CITY list had no Southeast Asia and no
+// "Thailand", so a perfectly clear "in Southeast Asia / did it in Thailand"
+// came back with an empty location.
+const REGION_HINTS = [
+  'southeast asia', 'south east asia', 'se asia', '东南亚',
+  'thailand', '泰国', 'indonesia', '印度尼西亚', 'vietnam', '越南',
+  'malaysia', '马来西亚', 'philippines', '菲律宾', 'myanmar', '缅甸',
+  'cambodia', '柬埔寨', 'laos', '老挝', 'brunei', '文莱'
 ];
 
 const LEVEL_RULES = [
@@ -34,6 +71,25 @@ const CITY_HINTS = ['bangkok', 'chiang mai', 'singapore', 'kuala lumpur', 'jakar
 
 function unique(list, limit = 12) {
   return [...new Set((list || []).map(x => String(x || '').trim()).filter(Boolean))].slice(0, limit);
+}
+
+/**
+ * Return a short window of the user's own text around the first occurrence of
+ * `term`, so the UI can point at exactly what they wrote. E.g. "进出口" in
+ * "…水果进出口有关…" becomes "…水果进出口有关…". Case-insensitive.
+ */
+function contextIn(text, term, span = 8) {
+  const t = String(term || '').trim();
+  const full = String(text || '');
+  if (!t) return t;
+  const idx = full.toLowerCase().indexOf(t.toLowerCase());
+  if (idx === -1) return t;
+  const start = Math.max(0, idx - span);
+  const end = Math.min(full.length, idx + t.length + span);
+  let s = full.slice(start, end);
+  if (start > 0) s = '…' + s;
+  if (end < full.length) s = s + '…';
+  return s;
 }
 
 function normalizeProfile(raw) {
@@ -60,16 +116,30 @@ function normalizeProfile(raw) {
     niceToHaves: unique(arr(src.niceToHaves), 12),
     dealBreakers: unique(arr(src.dealBreakers), 12),
     unknowns: unique(arr(src.unknowns), 12),
+    // Where each fact came from (rule engine). Absent on the LLM path, which
+    // cannot reliably quote back; the UI then shows values without sources.
+    sources: src.sources && typeof src.sources === 'object' ? src.sources : null,
   };
 }
 
-/** Deterministic fallback: extract what is explicitly present, never guess. */
+/**
+ * Deterministic fallback: extract what is explicitly present, never guess.
+ *
+ * Every extracted fact also records `source` — the fragment of the user's own
+ * text it came from — so the UI can show "进出口 ← 你写的「水果进出口」"
+ * instead of a bare badge the user has to reverse-engineer.
+ */
 function deterministicProfile(text, language) {
   const source = String(text || '').trim();
   const lower = source.toLowerCase();
-  const roles = [];
+  const isZh = language === 'zh' || language === 'cn' || language === 'zh-CN' || language === 'zh_CN';
+
+  const roles = [];          // strings, for the search payload
+  const roleSources = [];    // { value, source }
   const skills = [];
+  const skillSources = [];
   const locations = [];
+  const locationSources = [];
 
   // Split into clauses first, then pull out just the role phrase. A whole
   // sentence like "I want a senior product designer role in Singapore" must
@@ -81,43 +151,69 @@ function deterministicProfile(text, language) {
       ? part
       : (part.match(/[\w\-+ ]{0,30}(?:engineer|developer|manager|analyst|designer|specialist|consultant|lead|director|supervisor|architect|scientist)[\w\-+ ]{0,20}/i) || [''])[0];
     let cleaned = phrase;
-    const prefixRe = /^(i want|i am looking for|i'd like|looking for|我想找|我想|我希望能|找一份|找一个|一份|一个|招聘|求职|希望|want|a|an|the)\s*/i;
+    const prefixRe = /^(i want|i am looking for|i'd like|looking for|我想找|我想|我希望能|找一份|找一个|一份|一个|招聘|求职|希望|想找|想要|want|a|an|the)\s*/i;
     let prev;
     do { prev = cleaned; cleaned = cleaned.replace(prefixRe, ''); } while (cleaned !== prev);
     cleaned = cleaned
       .replace(/\s*(role|position|job|岗位|职位|工作).*$/i, '')
       .replace(/\s*(in|at|located in|在|位于)\s+.*$/i, '')
       .replace(/^\s*(曼谷|新加坡|上海|北京|深圳|香港|台北|吉隆坡|雅加达|远程)的\s*/, '')
+      // "在泰国做过分公司的负责人" -> "分公司负责人": peel a leading
+      // "worked in <place>" experience prefix, so the keyword is the role.
+      .replace(/^在[\u4e00-\u9fa5A-Za-z]{1,6}(?:做过|担任|任职|负责|工作|任过|当过)\s*的?/, '')
+      // "担任过/曾任/做过 <role>" -> "<role>": strip a leading "served as" verb.
+      .replace(/^(?:担任|曾任|当过|做过|任过|工作)\s*过?/, '')
+      .replace(/的(?=(?:分公司|子公司|分部)?(?:负责人|经理|主管|总监|专员|专家|架构师))/, '')
       .replace(/[。！？.!?]$/, '')
       .trim();
-    if (cleaned && cleaned.length >= 2) roles.push(cleaned);
+    if (cleaned && cleaned.length >= 2) {
+      roles.push(cleaned);
+      // Keep the original clause as the traceable source.
+      roleSources.push({ value: cleaned, source: part });
+    }
   });
   // Capture Chinese role tokens only when no clause already produced one,
   // otherwise we get duplicates like "后端开发工程师" + "工程师".
   if (!roles.length) {
-    const embedded = source.match(/[\u4e00-\u9fa5]{0,6}(?:工程师|开发|经理|分析师|设计师|主管|专员|总监|架构师|运营|销售|会计|招聘)/g) || [];
-    embedded.forEach(r => roles.push(r));
+    const embedded = source.match(/[\u4e00-\u9fa5]{0,6}(?:工程师|开发|经理|分析师|设计师|主管|专员|总监|架构师|运营|销售|会计|招聘|负责人)/g) || [];
+    embedded.forEach(r => {
+      roles.push(r);
+      roleSources.push({ value: r, source: r });
+    });
   }
   SKILL_HINTS.forEach(skill => {
-    if (lower.includes(skill)) skills.push(skill);
+    if (lower.includes(skill.toLowerCase())) {
+      skills.push(skill);
+      skillSources.push({ value: skill, source: contextIn(source, skill) });
+    }
   });
-  CITY_HINTS.forEach(city => {
-    if (lower.includes(city.toLowerCase())) locations.push(city);
+  // Regions and countries, not just cities: Southeast Asia / Thailand are the
+  // most common SEA answers and were both missing before.
+  const placeHints = [...CITY_HINTS, ...REGION_HINTS];
+  placeHints.forEach(city => {
+    if (lower.includes(city.toLowerCase())) {
+      locations.push(city);
+      locationSources.push({ value: city, source: contextIn(source, city) });
+    }
   });
 
+  const years = extractYears(source);
   const rangeMatch = source.match(SALARY_RE);
   const singleMatch = !rangeMatch ? source.match(SALARY_SINGLE_RE) : null;
-  const level = (LEVEL_RULES.find(r => r.re.test(source)) || {}).value || '';
+  // "8 年经验" beats the keyword LEVEL_RULES: map years to seniority, and keep
+  // the original number as a traceable fact. A bare title keyword like
+  // "senior" is weaker evidence than the user's own stated years.
+  const level = years ? levelFromYears(years.years) : ((LEVEL_RULES.find(r => r.re.test(source)) || {}).value || '');
   const salary = rangeMatch
     ? { min: rangeMatch[1].trim(), max: rangeMatch[2] ? rangeMatch[2].trim() : null, currency: rangeMatch[3], period: 'month', raw: rangeMatch[0] }
     : singleMatch
       ? { min: singleMatch[1].trim(), max: null, currency: singleMatch[2], period: 'month', raw: singleMatch[0] }
       : {};
   const unknowns = [];
-  if (!roles.length) unknowns.push(language === 'zh' ? '未识别到目标职位，请直接写出职位名称' : 'No target role detected — state the job title explicitly');
-  if (!locations.length) unknowns.push(language === 'zh' ? '未指定地点（城市 / 远程）' : 'No location specified (city / remote)');
-  if (!salary.raw) unknowns.push(language === 'zh' ? '未提到薪资期望' : 'No salary expectation mentioned');
-  if (!skills.length) unknowns.push(language === 'zh' ? '未提到关键技能' : 'No key skills mentioned');
+  if (!roles.length) unknowns.push(isZh ? '未识别到目标职位，请直接写出职位名称' : 'No target role detected — state the job title explicitly');
+  if (!locations.length) unknowns.push(isZh ? '未指定地点（城市 / 地区 / 远程）' : 'No location specified (city / region / remote)');
+  if (!salary.raw) unknowns.push(isZh ? '未提到薪资期望' : 'No salary expectation mentioned');
+  if (!skills.length) unknowns.push(isZh ? '未提到关键技能' : 'No key skills mentioned');
 
   return normalizeProfile({
     summary: source.slice(0, 600),
@@ -132,6 +228,13 @@ function deterministicProfile(text, language) {
     niceToHaves: [],
     dealBreakers: [],
     unknowns,
+    sources: {
+      roles: roleSources,
+      skills: skillSources,
+      location: locationSources,
+      years: years ? { value: years.years, source: years.source } : null,
+      salary: salary.raw ? { value: salary.raw, source: salary.raw } : null,
+    },
   });
 }
 

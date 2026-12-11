@@ -96,21 +96,34 @@ const COUNTRY_SITES = {
     { name: 'Indeed', url: 'https://www.indeed.com/jobs?q={q}&l={l}', tier: 1 },
     { name: 'RemoteOK', url: 'https://remoteok.com/?q={q}', tier: 2 },
   ],
+  // "Southeast Asia" as a region: no single board covers all of it, so this
+  // points at the cross-country boards (JobsDB / JobStreet / WorkVenture run
+  // SEA-wide) plus LinkedIn's region filter.
+  'southeast asia': [
+    { name: 'JobsDB (SEA)', url: 'https://th.jobsdb.com/jobs?keywords={q}&location={l}', tier: 1 },
+    { name: 'JobStreet (SEA)', url: 'https://th.jobstreet.com/jobs?keywords={q}&location={l}', tier: 1 },
+    { name: 'WorkVenture', url: 'https://www.workventure.com/jobs?keywords={q}&location={l}', tier: 2 },
+    { name: 'LinkedIn Jobs (SEA)', url: 'https://www.linkedin.com/jobs/search/?keywords={q}&location={l}', tier: 1 },
+  ],
 };
 
-// Country keyword → key mapping (order matters: more specific first)
+// Country keyword → key mapping (order matters: more specific first).
+// Region entries come before single-country ones, and each country matches
+// both its English and local-language name — "泰国"/"东南亚" used to fall
+// through to global, which handed SEA candidates only US/EU boards.
 const COUNTRY_KEYWORDS = [
+  ['southeast asia', /southeast asia|south east asia|sea\b|东南亚|东盟/i],
   ['hong kong, china', /hong kong/i],
   ['taiwan, china', /taiwan|taipei/i],
   ['united states', /\b(usa|u\.s\.a\.|united states|new york|san francisco|seattle|boston|austin|chicago|los angeles)\b/i],
   ['united kingdom', /\b(uk|u\.k\.|united kingdom|england|london|manchester|birmingham|edinburgh)\b/i],
-  ['thailand', /thailand|bangkok|chiang mai|phuket/i],
-  ['malaysia', /malaysia|kuala lumpur|\bkl\b|penang/i],
-  ['vietnam', /viet ?nam|ho chi minh|\bhcm\b|hanoi|danang|da nang/i],
-  ['singapore', /singapore/i],
-  ['indonesia', /indonesia|jakarta|surabaya/i],
-  ['philippines', /philippines|manila|cebu/i],
-  ['china', /china|beijing|shanghai|shenzhen|guangzhou|hangzhou/i],
+  ['thailand', /thailand|bangkok|chiang mai|phuket|泰国|曼谷|清迈|普吉/i],
+  ['malaysia', /malaysia|kuala lumpur|\bkl\b|penang|马来西亚|吉隆坡|槟城/i],
+  ['vietnam', /viet ?nam|ho chi minh|\bhcm\b|hanoi|danang|da nang|越南|胡志明|河内/i],
+  ['singapore', /singapore|新加坡/i],
+  ['indonesia', /indonesia|jakarta|surabaya|印度尼西亚|雅加达/i],
+  ['philippines', /philippines|manila|cebu|菲律宾|马尼拉/i],
+  ['china', /china|beijing|shanghai|shenzhen|guangzhou|hangzhou|中国|北京|上海|深圳|广州/i],
   ['australia', /australia|sydney|melbourne|brisbane|perth/i],
   ['germany', /germany|berlin|munich|hamburg|frankfurt/i],
   ['india', /india|mumbai|delhi|bangalore|bengaluru|hyderabad/i],
