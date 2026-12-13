@@ -67,6 +67,9 @@ const LEVEL_RULES = [
 
 const SALARY_RE = /(\d+(?:[.,]\d+)?\s*[kKmM]?)\s*(?:-|~|to|至)\s*(\d+(?:[.,]\d+)?\s*[kKmM]?)\s*(thb|baht|usd|sgd|myr|idr|vnd|\$|rmb|cny|¥|฿|元|万|泰铢|新币|马币)/i;
 const SALARY_SINGLE_RE = /(\d+(?:[.,]\d+)?\s*[kKmM]?)\s*(thb|baht|usd|sgd|myr|idr|vnd|\$|rmb|cny|¥|฿|元|万|泰铢|新币|马币)/i;
+// Bare "15k-25k" / "15K–25K" ranges carry their own unit in the k; no trailing
+// currency word required. Common in Chinese job posts ("月薪15k-25k").
+const SALARY_K_RANGE_RE = /(\d+(?:[.,]\d+)?\s*[kK])\s*(?:-|~|–|to|至)\s*(\d+(?:[.,]\d+)?\s*[kK])/i;
 const CITY_HINTS = ['bangkok', 'chiang mai', 'singapore', 'kuala lumpur', 'jakarta', 'ho chi minh', 'hanoi', 'manila', 'hong kong', 'taipei', 'shanghai', 'beijing', 'shenzhen', 'remote', '曼谷', '新加坡', '吉隆坡', '雅加达', '胡志明', '河内', '香港', '台北', '上海', '北京', '深圳', '远程'];
 
 function unique(list, limit = 12) {
@@ -144,14 +147,21 @@ function deterministicProfile(text, language) {
   // Split into clauses first, then pull out just the role phrase. A whole
   // sentence like "I want a senior product designer role in Singapore" must
   // not become the search keyword itself.
-  const clauses = source.split(/[\n,;、，；|]+/).map(s => s.trim()).filter(Boolean);
+  // Split on sentence terminators too: a Chinese run-on like
+  // "双休。希望用上AI产品能力" would otherwise be treated as one role phrase
+  // simply because it contains the word 产品.
+  const clauses = source.split(/[\n,;、，；|。！？.!?]+/).map(s => s.trim()).filter(Boolean);
   clauses.forEach(part => {
     if (!ROLE_WORDS.test(part)) return;
     const phrase = part.length <= 60
       ? part
       : (part.match(/[\w\-+ ]{0,30}(?:engineer|developer|manager|analyst|designer|specialist|consultant|lead|director|supervisor|architect|scientist)[\w\-+ ]{0,20}/i) || [''])[0];
     let cleaned = phrase;
-    const prefixRe = /^(i want|i am looking for|i'd like|looking for|我想找|我想|我希望能|找一份|找一个|一份|一个|招聘|求职|希望|想找|想要|want|a|an|the)\s*/i;
+    // English articles must be whole words, otherwise "AI产品经理" loses its
+    // leading "A" (matched as article "a", case-insensitive) -> "I产品经理".
+    // Chinese prefixes need NO word boundary: "我想找一份AI产品经理" has the
+    // role glued directly onto the prefix with no space.
+    const prefixRe = /^(?:(?:i want|i am looking for|i'd like|looking for|want)(?=\s|$)\s*|(?:我想找一份|我想找一个|我想找|我希望能|找一份|找一个|我想要|我想|希望|想找|想要|一份|一个|招聘|求职)(?:的)?|(?:a|an|the)\b\s*)/i;
     let prev;
     do { prev = cleaned; cleaned = cleaned.replace(prefixRe, ''); } while (cleaned !== prev);
     cleaned = cleaned
@@ -165,8 +175,14 @@ function deterministicProfile(text, language) {
       .replace(/^(?:担任|曾任|当过|做过|任过|工作)\s*过?/, '')
       .replace(/的(?=(?:分公司|子公司|分部)?(?:负责人|经理|主管|总监|专员|专家|架构师))/, '')
       .replace(/[。！？.!?]$/, '')
+      .replace(/的$/, '')   // "我想找一份AI产品经理的" -> "AI产品经理"
       .trim();
-    if (cleaned && cleaned.length >= 2) {
+    // A clause like "希望用上AI产品能力" merely contains 产品 but is not a
+    // job title. Real titles END with a role noun (工程师/经理/分析师...);
+    // phrases where the role word is followed by 能力/规划/文档 etc. are
+    // skill/preference descriptions, not titles.
+    const endsWithRole = /(?:工程师|开发|经理|分析师|设计师|总监|主管|专员|助理|顾问|专家|架构师|运营|销售|市场|会计|人事|招聘|教师|护士|负责人|officer|manager|engineer|designer|analyst|developer|specialist|director|consultant)$/i.test(cleaned);
+    if (cleaned && cleaned.length >= 2 && endsWithRole) {
       roles.push(cleaned);
       // Keep the original clause as the traceable source.
       roleSources.push({ value: cleaned, source: part });
@@ -198,14 +214,14 @@ function deterministicProfile(text, language) {
   });
 
   const years = extractYears(source);
-  const rangeMatch = source.match(SALARY_RE);
+  const rangeMatch = source.match(SALARY_RE) || source.match(SALARY_K_RANGE_RE);
   const singleMatch = !rangeMatch ? source.match(SALARY_SINGLE_RE) : null;
   // "8 年经验" beats the keyword LEVEL_RULES: map years to seniority, and keep
   // the original number as a traceable fact. A bare title keyword like
   // "senior" is weaker evidence than the user's own stated years.
   const level = years ? levelFromYears(years.years) : ((LEVEL_RULES.find(r => r.re.test(source)) || {}).value || '');
   const salary = rangeMatch
-    ? { min: rangeMatch[1].trim(), max: rangeMatch[2] ? rangeMatch[2].trim() : null, currency: rangeMatch[3], period: 'month', raw: rangeMatch[0] }
+    ? { min: rangeMatch[1].trim(), max: rangeMatch[2] ? rangeMatch[2].trim() : null, currency: rangeMatch[3] || 'k', period: 'month', raw: rangeMatch[0] }
     : singleMatch
       ? { min: singleMatch[1].trim(), max: null, currency: singleMatch[2], period: 'month', raw: singleMatch[0] }
       : {};

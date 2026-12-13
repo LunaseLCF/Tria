@@ -42,8 +42,12 @@ let currentUser = null;
 let entitlements = null;
 let sessionRemembered = false;
 
-// ---- Idle session timeout: sign out after 3 minutes without activity ----
-const IDLE_LIMIT_MS = 3 * 60 * 1000;
+// ---- Idle session timeout: sign out after 30 minutes of inactivity ----
+// A user who is reading the results (no clicks/keys/scroll) was being kicked
+// after just 3 minutes, which read as "it logs me out while I'm still using
+// it". 30 min is the "you walked away" threshold; remember-me sessions are
+// exempt, and the server-side heartbeat keeps an active tab alive regardless.
+const IDLE_LIMIT_MS = 30 * 60 * 1000;
 let lastUserActivity = Date.now();
 let idleTimer = null;
 const IDLE_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll', 'focus'];
@@ -62,10 +66,10 @@ function startIdleWatchdog() {
     try { await API.post('auth/logout', {}); } catch (e) { /* ignore */ }
     currentUser = null;
     entitlements = null;
-    try { sessionStorage.setItem('authNotice', 'You were signed out after 3 minutes of inactivity.'); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem('authNotice', 'You were signed out after 30 minutes of inactivity.'); } catch (e) { /* ignore */ }
     // Replace history so Back cannot restore a cached authenticated workbench.
     window.location.replace('/login');
-  }, 5000); // check every 5s; server is the source of truth for the 3-minute window
+  }, 5000); // check every 5s; server is the source of truth for the idle window
 }
 
 // Browsers can restore a page from the back/forward cache without re-running
@@ -1101,6 +1105,9 @@ async function parsePastedJobs() {
 }
 
 function goEvaluate(j) {
+  // Remember the structured job so "Proceed to Apply" can carry company/role
+  // across without re-keying. Cleared once consumed.
+  window._pendingEvalJob = j;
   document.querySelector('[data-page=evaluate]').click();
   setTimeout(() => {
     const ta = document.getElementById('eval-posting');
@@ -1240,6 +1247,21 @@ function evaluateBreakdownHtml(result) {
 }
 
 function proceedToApply() {
+  const posting = (document.getElementById('eval-posting')?.value || '').trim();
+  const job = window._pendingEvalJob || {};
+  // Prefer the structured job that goEvaluate() stashed; otherwise parse the
+  // "Job Title: / Company: / Location:" header block we itself write into the
+  // textarea, so a plain paste still hands company/role forward.
+  const hdr = (label) => {
+    const m = posting.match(new RegExp('^' + label + ':\\s*(.+)$', 'mi'));
+    return m ? m[1].trim() : '';
+  };
+  window._pendingApplyJob = {
+    company: job.company || hdr('Company') || '',
+    role: job.title || hdr('Job Title') || '',
+    posting: posting,
+  };
+  window._pendingEvalJob = null;
   document.querySelector('[data-page=apply]').click();
 }
 
@@ -1758,11 +1780,29 @@ async function renderApply() {
         <textarea class="form-textarea" id="apply-posting" rows="8" placeholder="Paste the full job posting here. The more detail you paste, the better the CV can be tailored..."></textarea>
       </div>
       <button class="btn btn-primary" onclick="analyzeAndTailor()">🔍 Analyze Job & Tailor Resume</button>
+      <div id="apply-carried-note" style="display:none;margin-top:8px;font-size:12px;color:var(--muted)">
+        ${escapeHtml(tr('Carried over from Evaluate Fit — edit any field above before analyzing.'))}
+      </div>
     </div>
 
     <div id="apply-tailoring"></div>
     <div id="apply-results"></div>
   `;
+
+  // If we just came from "Proceed to Apply", pre-fill and kick off the analysis
+  // so the user is never asked to re-enter the same job twice.
+  const carried = window._pendingApplyJob;
+  if (carried && (carried.company || carried.role || carried.posting)) {
+    if (carried.company) document.getElementById('apply-company').value = carried.company;
+    if (carried.role) document.getElementById('apply-role').value = carried.role;
+    if (carried.posting) document.getElementById('apply-posting').value = carried.posting;
+    document.getElementById('apply-carried-note').style.display = 'block';
+    if (carried.company && carried.role && carried.posting) {
+      // All three fields present: auto-run the analysis, no re-click needed.
+      setTimeout(() => analyzeAndTailor(), 60);
+    }
+  }
+  window._pendingApplyJob = null;
 }
 
 // Step 2: HR tailoring review — shows exactly how the resume was reworked.
@@ -4561,7 +4601,7 @@ function applyAuth(data) {
   sessionRemembered = !!data.remember;
   renderAccountPanel();
   applyAccessRules();
-  if (currentUser) startIdleWatchdog();
+  if (currentUser) { startIdleWatchdog(); startSessionHeartbeat(); }
 }
 
 function renderAccountPanel() {
@@ -4614,6 +4654,7 @@ async function submitAuth(event) {
 
 async function logoutUser() {
   clearInterval(idleTimer);
+  if (_sessionHeartbeat) { clearInterval(_sessionHeartbeat); _sessionHeartbeat = null; }
   try { await API.post('auth/logout', {}); } catch (e) { /* ignore */ }
   currentUser = null;
   entitlements = null;
@@ -4670,16 +4711,44 @@ async function bootstrapAuth() {
       hideAuthScreen();
       applyDeepLink();
       renderPage();
+      startSessionHeartbeat();
       return;
     }
   } catch (e) { /* show login below */ }
   showAuthScreen();
 }
 
+// Keep the session alive while the user is actually on the page. The server
+// signs out after N minutes of no activity; without this ping, someone who
+// just reads the results for a while (no new API calls) would be dropped even
+// though they're still working. We ping /auth/me every 60s — but only while
+// signed in and the tab is visible, so a background tab costs nothing and a
+// genuine logout still takes effect right away.
+let _sessionHeartbeat = null;
+const SESSION_HEARTBEAT_MS = 60 * 1000;
+function sessionHeartbeatTick() {
+  API.get('auth/me').catch(() => { /* 401 / logout is handled by the API layer */ });
+}
+function startSessionHeartbeat() {
+  if (_sessionHeartbeat) return;
+  if (document.visibilityState === 'visible') {
+    _sessionHeartbeat = setInterval(sessionHeartbeatTick, SESSION_HEARTBEAT_MS);
+  }
+}
+function onSessionVisibility() {
+  if (document.visibilityState === 'visible') {
+    if (!_sessionHeartbeat) _sessionHeartbeat = setInterval(sessionHeartbeatTick, SESSION_HEARTBEAT_MS);
+  } else if (_sessionHeartbeat) {
+    clearInterval(_sessionHeartbeat);
+    _sessionHeartbeat = null;
+  }
+}
+
 function bootApp() {
   if (window.initI18n) initI18n();
   updateMobilePageLabel(currentPage);
   renderAuthMode();
+  document.addEventListener('visibilitychange', onSessionVisibility, { once: false });
   bootstrapAuth();
 }
 

@@ -13,10 +13,14 @@ const RESETS_FILE = path.join(DATA_DIR, 'password_resets.json');
 const USER_DATA_ROOT = path.join(DATA_DIR, 'users');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;      // absolute cookie ceiling
 const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;    // "keep me logged in" ceiling
-// sign out after 3 minutes of no activity (overridable for tests via IDLE_SESSION_MS env, in ms)
+// Sign out after 30 minutes of no activity (overridable for tests via
+// IDLE_SESSION_MS env, in ms). 30 min is the "absent" threshold, not a hard
+// wall: the client pings /auth/me every 60s while the tab is visible, which
+// slides this window forward, so a user who is actually on the page never
+// hits it. Only a genuinely idle/closed session expires.
 const IDLE_SESSION_MS = parseInt(process.env.IDLE_SESSION_MS, 10) > 0
   ? parseInt(process.env.IDLE_SESSION_MS, 10)
-  : 3 * 60 * 1000;
+  : 30 * 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
 
 // Login ID counter - persists across restarts
